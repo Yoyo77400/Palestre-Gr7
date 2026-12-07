@@ -4,7 +4,7 @@ use crate::error::LoadError;
 use crate::reader::Reader;
 
 /// Les quatre octets qui ouvrent tout fichier `.pbc`.
-const MAGIC: [u8; 4] = *b"PBC1";
+const MAGIC: &[u8] = b"PBC1";
 /// La seule version acceptée en v1.
 const VERSION: u8 = 0x01;
 /// Les drapeaux doivent valoir zéro en v1.
@@ -34,7 +34,7 @@ impl Program {
     pub fn load(bytes: &[u8]) -> Result<Self, LoadError> {
         let mut reader = Reader::new(bytes);
 
-        if reader.take(MAGIC.len())? != MAGIC.as_slice() {
+        if reader.take(MAGIC.len())? != MAGIC {
             return Err(LoadError::BadMagic);
         }
 
@@ -52,8 +52,9 @@ impl Program {
         if const_count > MAX_CONSTANTS {
             return Err(LoadError::TooManyConstants(const_count));
         }
-        // Allocation bornée : `const_count` vaut au plus 4095 ici.
-        let mut constants = Vec::with_capacity(usize::from(const_count));
+        // Allocation bornée : `const_count` vaut au plus 4095 ici, et chaque
+        // `push` suit une lecture réussie de 8 octets du fichier.
+        let mut constants = Vec::new();
         for _ in 0..const_count {
             constants.push(reader.i64()?);
         }
@@ -62,8 +63,8 @@ impl Program {
         if !(1..=MAX_CODE_LEN).contains(&code_len) {
             return Err(LoadError::BadCodeLength(code_len));
         }
-        let code_len = usize::try_from(code_len).map_err(|_| LoadError::BadCodeLength(code_len))?;
-        let code = reader.take(code_len)?.to_vec();
+        // `code_len` vaut au plus 65535 ici : la conversion en `usize` ne perd rien.
+        let code = reader.take(code_len as usize)?.to_vec();
 
         let extra = reader.remaining();
         if extra > 0 {
@@ -74,13 +75,11 @@ impl Program {
     }
 
     /// La table des constantes, dans l'ordre du fichier.
-    #[must_use]
     pub fn constants(&self) -> &[i64] {
         &self.constants
     }
 
     /// Les octets du code.
-    #[must_use]
     pub fn code(&self) -> &[u8] {
         &self.code
     }

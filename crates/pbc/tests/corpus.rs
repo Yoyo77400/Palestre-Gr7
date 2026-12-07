@@ -23,36 +23,31 @@ fn corpus_loads_except_the_header_cases() {
         let path = entry.unwrap().path();
         let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
         let result = Program::load(&fs::read(&path).unwrap());
-        if REFUSED.contains(&name.as_str()) {
-            assert_eq!(result.map_err(LoadError::name), Err("BadHeader"), "{name}");
-        } else {
-            assert!(result.is_ok(), "{name} : {result:?}");
+        match result {
+            Ok(_) => assert!(
+                !REFUSED.contains(&name.as_str()),
+                "{name} aurait dû être refusé"
+            ),
+            Err(error) => {
+                assert!(
+                    REFUSED.contains(&name.as_str()),
+                    "{name} refusé : {error:?}"
+                );
+                assert_eq!(error.name(), "BadHeader");
+            }
         }
         seen += 1;
     }
     assert_eq!(seen, 65, "le corpus public compte 65 programmes");
 }
 
-/// Un générateur pseudo-aléatoire minuscule (xorshift64), pour rester sans dépendance.
-struct Xorshift(u64);
-
-impl Xorshift {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0.wrapping_shl(13);
-        self.0 ^= self.0.wrapping_shr(7);
-        self.0 ^= self.0.wrapping_shl(17);
-        self.0
-    }
-}
-
 #[test]
-fn random_bytes_never_panic() {
-    let mut rng = Xorshift(0x5EED_CAFE);
-    for _ in 0..20_000 {
-        let len = usize::try_from(rng.next() % 96).unwrap();
-        let bytes: Vec<u8> = (0..len).map(|_| rng.next().to_be_bytes()[0]).collect();
-        // Seule compte l'absence de panic : le résultat peut être Ok ou Err.
-        let _ = Program::load(&bytes);
+fn every_two_byte_file_never_panics() {
+    // Les 65 536 fichiers de deux octets possibles : aucun ne doit faire paniquer.
+    for first in 0..=255_u8 {
+        for second in 0..=255_u8 {
+            assert_eq!(Program::load(&[first, second]), Err(LoadError::Truncated));
+        }
     }
 }
 

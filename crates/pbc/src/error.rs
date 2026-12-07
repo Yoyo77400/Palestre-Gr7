@@ -1,7 +1,5 @@
 //! Erreurs de chargement d'un fichier `.pbc` (annexe A.2)
 
-use core::fmt;
-
 /// Pourquoi un fichier `.pbc` a été refusé au chargement.
 ///
 /// Toutes les variantes portent le même nom observable, `BadHeader` (A.2, B.5) :
@@ -26,27 +24,10 @@ pub enum LoadError {
 
 impl LoadError {
     /// Le nom de la faute tel que l'écrit la spécification (B.5).
-    #[must_use]
-    pub const fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         "BadHeader"
     }
 }
-
-impl fmt::Display for LoadError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Truncated => write!(f, "fichier tronqué"),
-            Self::BadMagic => write!(f, "magic différent de PBC1"),
-            Self::BadVersion(v) => write!(f, "version {v:#04x}, attendu 0x01"),
-            Self::BadFlags(v) => write!(f, "drapeaux {v:#04x}, attendu 0x00"),
-            Self::TooManyConstants(n) => write!(f, "{n} constantes, maximum 4095"),
-            Self::BadCodeLength(n) => write!(f, "code de {n} octets, attendu 1 à 65535"),
-            Self::TrailingBytes(n) => write!(f, "{n} octet(s) en trop après le code"),
-        }
-    }
-}
-
-impl std::error::Error for LoadError {}
 
 #[cfg(test)]
 mod tests {

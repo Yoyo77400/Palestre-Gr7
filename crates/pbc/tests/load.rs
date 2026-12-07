@@ -4,11 +4,12 @@ use pbc::{LoadError, Program};
 
 /// Construit un fichier `.pbc` à partir de ses constantes et de son code.
 ///
-/// Les tailles trop grandes pour leur champ sont plafonnées : les tests qui
-/// veulent un en-tête hors limites l'écrivent à la main avec [`header`].
+/// Les tests passent au plus 4095 constantes et 65 535 octets de code : les
+/// conversions `as` ne perdent donc rien. Les en-têtes hors limites
+/// s'écrivent à la main avec [`header`].
 fn file(constants: &[i64], code: &[u8]) -> Vec<u8> {
-    let const_count = u16::try_from(constants.len()).unwrap_or(u16::MAX);
-    let code_len = u32::try_from(code.len()).unwrap_or(u32::MAX);
+    let const_count = constants.len() as u16;
+    let code_len = code.len() as u32;
     let mut out = header(const_count);
     for c in constants {
         out.extend_from_slice(&c.to_be_bytes());
