@@ -4,7 +4,7 @@
 - **Date** : 2026-12-07
 - **Auteurs** : Fouad
 - **Statut** : proposée
-- **Commits concernés** : 8e3b413, b7944aa, 5d6d214, 331bb39, eafbcd0
+- **Commits concernés** : 8e3b413, b7944aa, 5d6d214, 331bb39, eafbcd0, 702c9b7
 
 ## 1. Contexte
 
@@ -41,24 +41,29 @@ Ce qui n'a pas marché :
   renommage en `clippy.toml` (8e3b413).
 - La première version des tests appelait `unwrap()` dans une fonction d'aide (`file`). Clippy l'a refusée :
   `allow-unwrap-in-tests` ne couvre que les fonctions `#[test]`, pas les fonctions d'aide d'un test d'intégration.
-  Remplacé par `unwrap_or(u16::MAX)`.
+- La première version du code sortait du cours sans nécessité : une fonction générique sur une constante
+  (`array::<N>()` avec `TryFrom`), `split_at_checked`, des `impl Display` et `Error` que rien n'utilisait, et un
+  générateur pseudo-aléatoire (xorshift) dans les tests. Le §3 du sujet prévient que ce qui sort du cours est interrogé
+  en priorité. Fouad a demandé de revenir à ce que le cours couvre : 702c9b7 lit chaque entier par un `match` sur les
+  octets pris (`&[a, b] => u16::from_be_bytes([a, b])`), coupe avec `.get(..n)` comme le demande D-002, et remplace
+  le générateur par un test exhaustif des 65 536 fichiers de deux octets.
 
 Vérifications faites (Rust 1.98.1) :
 
 - `cargo clippy --workspace --all-targets --locked -- -D warnings` et `cargo fmt --check` passent ;
 - les 65 programmes du corpus public (`crates/pbc/tests/corpus/`, copiés de `corpus/*/*/program.pbc`) se chargent,
   sauf les trois cas `header`, refusés avec `BadHeader` ;
-- chaque troncature d'un fichier valide rend `Truncated` ; 20 000 entrées aléatoires et toutes les modifications d'un
-  octet d'un fichier valide ne provoquent aucun `panic`.
+- chaque troncature d'un fichier valide rend `Truncated`, ainsi que les 65 536 fichiers de deux octets ; aucune des
+  modifications d'un octet d'un fichier valide ne provoque de `panic`.
 
 ## 4. Ce que nous avons décidé, et pourquoi
 
 Orientation : option B, à valider en équipe.
 
 - Le curseur supprime les décalages calculés à la main : chaque lecture vérifie elle-même qu'il reste assez d'octets
-  (`split_at_checked`).
-- L'allocation est bornée : `const_count` est comparé à 4095 avant `Vec::with_capacity`, et `code_len` à 65535 avant de
-  copier le code.
+  (`.get(..n)` rend `None` au lieu de paniquer).
+- L'allocation est bornée : `const_count` est comparé à 4095 avant la boucle des constantes, et `code_len` à 65535
+  avant de copier le code.
 - `Program` n'a pas de constructeur public autre que `load` : un programme invalide n'est pas représentable (§5), et
   `vm` n'aura pas à revérifier l'en-tête.
 - `LoadError` réalise la moitié `pbc` de D-003 : le détail sert au diagnostic, le nom observable reste `BadHeader`.
