@@ -3,5 +3,8 @@
 
 pub mod error;
 pub mod instructions;
+pub mod program;
+mod reader;
 
 pub use error::LoadError;
+pub use program::Program;
