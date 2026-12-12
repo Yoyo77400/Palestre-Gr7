@@ -1,4 +1,4 @@
-//! Enum des 41 instructions attendu et leur opérande (B.3)
+//! Enum des 43 instructions de la spécification 1.9.0 et leur opérande (B.3)
 
 /// Une instruction PBC décodée, avec son opérande éventuelle.
 ///
@@ -57,10 +57,17 @@ pub enum Instruction {
     BNot,
     /// `0x2D` — décalage **arithmétique** à droite.
     Sar,
-    /// `0x30` — lit `mem[addr]`.
-    Load,
-    /// `0x31` — écrit `mem[addr]`.
-    Store,
+    /// `0x30` — lit `mem[addr]`, l'adresse étant dépilée.
+    LoadX,
+    /// `0x31` — écrit `mem[addr]`, l'adresse étant dépilée.
+    StoreX,
+    /// `0x32` — lit `mem[k]`, l'adresse `k` étant l'opérande.
+    ///
+    /// Un `u8` couvre exactement `0..=255` : l'adresse ne peut pas sortir de
+    /// la mémoire (B.5).
+    Load(u8),
+    /// `0x33` — écrit `mem[k]`, l'adresse `k` étant l'opérande.
+    Store(u8),
     /// `0x40` — saut relatif.
     Jmp(i16),
     /// `0x41` — saut relatif si la valeur dépilée vaut `0`.
@@ -103,7 +110,7 @@ impl Instruction {
             | Self::Jz(_)
             | Self::Jnz(_)
             | Self::Call(_) => 3,
-            Self::Sense(_) | Self::Act(_) => 2,
+            Self::Load(_) | Self::Store(_) | Self::Sense(_) | Self::Act(_) => 2,
             Self::Halt
             | Self::Pop
             | Self::Dup
@@ -128,8 +135,8 @@ impl Instruction {
             | Self::Shr
             | Self::BNot
             | Self::Sar
-            | Self::Load
-            | Self::Store
+            | Self::LoadX
+            | Self::StoreX
             | Self::JumpDest
             | Self::JmpX
             | Self::Ret
@@ -170,8 +177,10 @@ impl Instruction {
             Self::Shr => 0x28,
             Self::BNot => 0x29,
             Self::Sar => 0x2D,
-            Self::Load => 0x30,
-            Self::Store => 0x31,
+            Self::LoadX => 0x30,
+            Self::StoreX => 0x31,
+            Self::Load(_) => 0x32,
+            Self::Store(_) => 0x33,
             Self::Jmp(_) => 0x40,
             Self::Jz(_) => 0x41,
             Self::Jnz(_) => 0x42,
@@ -193,9 +202,9 @@ impl Instruction {
 mod tests {
     use super::Instruction as I;
 
-    /// Les 41 instructions de B.3, dans l'ordre du tableau.
+    /// Les 43 instructions de B.3, dans l'ordre du tableau.
     /// Les opérandes valent `0` : seules la variante et son opcode comptent ici.
-    const ALL: [I; 41] = [
+    const ALL: [I; 43] = [
         I::Halt,
         I::PushC(0),
         I::PushI(0),
@@ -222,8 +231,10 @@ mod tests {
         I::Shr,
         I::BNot,
         I::Sar,
-        I::Load,
-        I::Store,
+        I::LoadX,
+        I::StoreX,
+        I::Load(0),
+        I::Store(0),
         I::Jmp(0),
         I::Jz(0),
         I::Jnz(0),
@@ -257,7 +268,7 @@ mod tests {
         for instruction in ALL {
             let expected = match instruction {
                 I::PushC(_) | I::PushI(_) | I::Jmp(_) | I::Jz(_) | I::Jnz(_) | I::Call(_) => 3,
-                I::Sense(_) | I::Act(_) => 2,
+                I::Load(_) | I::Store(_) | I::Sense(_) | I::Act(_) => 2,
                 _ => 1,
             };
             assert_eq!(instruction.size(), expected, "{instruction:?}");
@@ -271,6 +282,10 @@ mod tests {
         assert_eq!(I::Neg.opcode(), 0x15);
         assert_eq!(I::BNot.opcode(), 0x29);
         assert_eq!(I::Sar.opcode(), 0x2D);
+        assert_eq!(I::LoadX.opcode(), 0x30);
+        assert_eq!(I::StoreX.opcode(), 0x31);
+        assert_eq!(I::Load(0).opcode(), 0x32);
+        assert_eq!(I::Store(0).opcode(), 0x33);
         assert_eq!(I::JumpDest.opcode(), 0x43);
         assert_eq!(I::CallX.opcode(), 0x52);
         assert_eq!(I::Act(0).opcode(), 0x61);
