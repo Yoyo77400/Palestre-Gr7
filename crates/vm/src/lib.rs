@@ -3,5 +3,7 @@
 
 pub mod fault;
 pub mod gas;
+pub mod stack;
 
 pub use fault::Fault;
+pub use stack::Stack;
