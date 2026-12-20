@@ -4,7 +4,7 @@
 - **Date** : 2026-11-02
 - **Auteurs** : Yohan
 - **Statut** : proposée
-- **Commits concernés** : aucun pour l'instant (à renseigner au commit de `crates/vm/src/fault.rs`)
+- **Commits concernés** : b7944aa (`LoadError`) ; le commit de `crates/vm/src/fault.rs` reste à renseigner
 
 ## 1. Contexte
 
@@ -55,6 +55,23 @@ Il n'existe encore ni code ni test : `crates/vm/src/fault.rs` ne contient que so
 pas déclaré dans `crates/vm/src/lib.rs`.
 
 L'assistant a préparé le texte de cette fiche le 2026-11-02. Il reste à le relire en équipe.
+
+**Suite du 2026-12-20.** Le code existe maintenant, écrit par l'assistant à la demande de Yohan :
+
+- `crates/vm/src/fault.rs` : `enum Fault` à quinze variantes, dans l'ordre de B.5, et `name()` qui rend la chaîne
+  exacte par un `match` exhaustif ;
+- le test `load_error_and_fault_together_name_the_sixteen_faults_of_b5` recopie la liste de B.5 et la compare, dans
+  l'ordre, à `LoadError::name()` suivi des quinze `Fault::name()` : c'est le test croisé annoncé en section 4 ;
+- `pbc::DecodeError` existe depuis D-006. Sa conversion vers `Fault` n'est pas encore écrite : elle viendra avec le
+  cycle d'exécution, là où elle sert. Elle a été écrite le même jour avec le cycle (`impl From<DecodeError> for
+  Fault`, D-012).
+
+Ce qui est à surveiller : `Fault::Truncated` (opérande coupée pendant un tour) et `LoadError::Truncated` (fichier
+coupé, nommé `BadHeader`) portent le même nom de variante dans deux types. Ils ne peuvent pas se confondre à la
+compilation, mais ils se confondent facilement à l'oral.
+
+Vérifications faites (Rust 1.98.1) : `cargo fmt --check`, clippy avec `-D warnings` sur tout le workspace et les
+32 tests passent.
 
 ## 4. Ce que nous avons décidé, et pourquoi
 

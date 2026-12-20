@@ -1,0 +1,62 @@
+//! La machine face aux cas du corpus public qu'elle sait déjà jouer
+//!
+//! Les programmes sont ceux de `crates/pbc/tests/corpus/`. Les résultats
+//! attendus sont recopiés à la main des `expected.json` du corpus 1.9.0 : ce
+//! tableau est provisoire, le banc de conformité les lira lui-même.
+
+use std::fs;
+use std::path::Path;
+
+use pbc::Program;
+use vm::{Action, Environment, Fault, Machine, Memory, Unavailable};
+
+/// Aucun de ces cas ne pose de question à l'environnement.
+struct Nobody;
+
+impl Environment for Nobody {
+    fn sense(&mut self, _sensor: u8) -> Result<Result<i64, Fault>, Unavailable> {
+        Err(Unavailable)
+    }
+    fn act(&mut self, _action: Action, _arg: i64) -> Result<bool, Unavailable> {
+        Err(Unavailable)
+    }
+    fn rand(&mut self) -> Result<i64, Unavailable> {
+        Err(Unavailable)
+    }
+}
+
+/// Le budget d'un cas qui n'en précise pas (`corpus/FORMAT.md`).
+const DEFAULT_BUDGET: u16 = 1000;
+
+/// Cas, `gas_used`, `fault`, `trace`. Une ligne par cas : le tableau se relit
+/// à côté des `expected.json`.
+#[rustfmt::skip]
+const CASES: [(&str, u16, Option<Fault>, &[i64]); 11] = [
+    ("004-decode-unknown-opcode",                         2, Some(Fault::BadOpcode),      &[1]),
+    ("005-decode-truncated-operand",                      2, Some(Fault::Truncated),      &[7]),
+    ("007-decode-pc-past-end",                            3, Some(Fault::PcOutOfRange),   &[5]),
+    ("008-stack-overflow",                               65, Some(Fault::StackOverflow),  &[]),
+    ("009-stack-underflow",                               1, Some(Fault::StackUnderflow), &[]),
+    ("010-stack-over-on-one-value",                       2, Some(Fault::StackUnderflow), &[]),
+    ("040-degenerate-empty-constant-table",               1, Some(Fault::BadConst),       &[]),
+    ("046-stack-rot-turns-three-deep",                    7, None,                        &[1, 3, 2]),
+    ("046b-stack-rot-turns-three-deep",                   3, Some(Fault::StackUnderflow), &[]),
+    ("047b-stack-constx-reads-the-table-by-computation",  2, Some(Fault::StackUnderflow), &[]),
+    ("048-stack-constx-outside-the-table",                3, Some(Fault::BadConst),       &[]),
+];
+
+#[test]
+fn the_machine_agrees_with_the_corpus_on_the_cases_it_can_play() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../pbc/tests/corpus");
+    for (name, gas_used, fault, trace) in CASES {
+        let bytes = fs::read(dir.join(format!("{name}.pbc"))).unwrap();
+        let program = Program::load(&bytes).unwrap();
+        let mut machine = Machine::new(DEFAULT_BUDGET);
+        let outcome = machine
+            .run(&program, &mut Memory::new(), &mut Nobody)
+            .unwrap();
+        assert_eq!(outcome.gas_used, gas_used, "{name} : gas_used");
+        assert_eq!(outcome.fault, fault, "{name} : fault");
+        assert_eq!(machine.trace(), trace, "{name} : trace");
+    }
+}
