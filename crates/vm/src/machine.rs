@@ -28,6 +28,29 @@ enum Flow {
     Halt,
 }
 
+/// Ce qui arrête un tour avant `HALT`.
+///
+/// Les deux se propagent par `?` dans `execute`, et `run` les sépare : une
+/// faute va dans l'[`Outcome`], un environnement muet abandonne le tour.
+enum Interrupt {
+    /// Le programme a fauté (B.5).
+    Fault(Fault),
+    /// L'environnement n'a pas répondu (K.6).
+    Unavailable,
+}
+
+impl From<Fault> for Interrupt {
+    fn from(fault: Fault) -> Self {
+        Self::Fault(fault)
+    }
+}
+
+impl From<Unavailable> for Interrupt {
+    fn from(_: Unavailable) -> Self {
+        Self::Unavailable
+    }
+}
+
 /// La machine qui exécute les tours d'un agent.
 ///
 /// Elle possède ce qui est remis à zéro à chaque tour : les deux piles et la
@@ -90,8 +113,8 @@ impl Machine {
     pub fn run<E: Environment>(
         &mut self,
         program: &Program,
-        _memory: &mut Memory,
-        _env: &mut E,
+        memory: &mut Memory,
+        env: &mut E,
     ) -> Result<Outcome, Unavailable> {
         self.stack.clear();
         self.calls.clear();
@@ -112,10 +135,11 @@ impl Machine {
                 None => break Some(Fault::OutOfGas),
             };
             // Étapes 5 et 6 : exécuter, puis avancer.
-            match self.execute(instruction, program) {
+            match self.execute(instruction, program, memory, env, gas_left) {
                 Ok(Flow::Next) => pc = pc.wrapping_add(instruction.size()),
                 Ok(Flow::Halt) => break None,
-                Err(fault) => break Some(fault),
+                Err(Interrupt::Fault(fault)) => break Some(fault),
+                Err(Interrupt::Unavailable) => return Err(Unavailable),
             }
         };
 
@@ -137,7 +161,17 @@ impl Machine {
     ///
     /// Les noms `a`, `b`, `c` sont ceux de la colonne « Pile » de B.3 : le
     /// dernier nommé est au sommet, donc dépilé le premier.
-    fn execute(&mut self, instruction: I, program: &Program) -> Result<Flow, Fault> {
+    ///
+    /// `gas_left` est le gaz qui reste une fois cette instruction payée :
+    /// c'est la valeur que `GAS` empile (B.7).
+    fn execute<E: Environment>(
+        &mut self,
+        instruction: I,
+        program: &Program,
+        memory: &mut Memory,
+        env: &mut E,
+        gas_left: u16,
+    ) -> Result<Flow, Interrupt> {
         match instruction {
             I::Halt => return Ok(Flow::Halt),
             I::JumpDest => {}
@@ -203,7 +237,7 @@ impl Machine {
                 let b = self.stack.pop()?;
                 let a = self.stack.pop()?;
                 if b == 0 {
-                    return Err(Fault::DivByZero);
+                    return Err(Fault::DivByZero.into());
                 }
                 // `b` n'est pas nul : `None` ne peut plus être que
                 // `i64::MIN / -1`, qui enveloppé vaut `i64::MIN`.
@@ -213,7 +247,7 @@ impl Machine {
                 let b = self.stack.pop()?;
                 let a = self.stack.pop()?;
                 if b == 0 {
-                    return Err(Fault::DivByZero);
+                    return Err(Fault::DivByZero.into());
                 }
                 // Le reste a le signe de `a`. `None` ne peut plus être que
                 // `i64::MIN % -1`, qui vaut `0`.
@@ -223,9 +257,47 @@ impl Machine {
                 let a = self.stack.pop()?;
                 self.stack.push(a.wrapping_neg())?;
             }
-            // PROVISOIRE : les 26 instructions qui restent. Cette branche
+            I::Eq => {
+                let b = self.stack.pop()?;
+                let a = self.stack.pop()?;
+                self.stack.push(i64::from(a == b))?;
+            }
+            I::Lt => {
+                let b = self.stack.pop()?;
+                let a = self.stack.pop()?;
+                self.stack.push(i64::from(a < b))?;
+            }
+            I::Gt => {
+                let b = self.stack.pop()?;
+                let a = self.stack.pop()?;
+                self.stack.push(i64::from(a > b))?;
+            }
+            I::Not => {
+                let a = self.stack.pop()?;
+                self.stack.push(i64::from(a == 0))?;
+            }
+            I::LoadX => {
+                let addr = self.stack.pop()?;
+                self.stack.push(memory.load(addr)?)?;
+            }
+            I::StoreX => {
+                let addr = self.stack.pop()?;
+                let v = self.stack.pop()?;
+                memory.store(addr, v)?;
+            }
+            I::Load(k) => self.stack.push(memory.load(i64::from(k))?)?,
+            I::Store(k) => {
+                let v = self.stack.pop()?;
+                memory.store(i64::from(k), v)?;
+            }
+            I::Rand => {
+                let v = env.rand()?;
+                self.stack.push(v)?;
+            }
+            I::Gas => self.stack.push(i64::from(gas_left))?,
+            // PROVISOIRE : les 16 instructions qui restent. Cette branche
             // disparaît quand le `match` est complet.
-            _ => return Err(Fault::BadOpcode),
+            _ => return Err(Fault::BadOpcode.into()),
         }
         Ok(Flow::Next)
     }
@@ -268,9 +340,29 @@ mod tests {
         }
     }
 
-    /// Un tour de `code` sous `gas_budget`, sur une machine et une mémoire
-    /// neuves : ce qu'il a produit, et sa trace.
-    fn turn(constants: &[i64], code: &[u8], gas_budget: u16) -> (Outcome, Vec<i64>) {
+    /// Un environnement dont seul le hasard répond : `RAND` rend les valeurs
+    /// de `draws` dans l'ordre, puis plus rien.
+    struct Dice {
+        draws: Vec<i64>,
+        asked: usize,
+    }
+
+    impl Environment for Dice {
+        fn sense(&mut self, _sensor: u8) -> Result<Result<i64, Fault>, Unavailable> {
+            Err(Unavailable)
+        }
+        fn act(&mut self, _action: Action, _arg: i64) -> Result<bool, Unavailable> {
+            Err(Unavailable)
+        }
+        fn rand(&mut self) -> Result<i64, Unavailable> {
+            let draw = self.draws.get(self.asked).copied().ok_or(Unavailable);
+            self.asked = self.asked.saturating_add(1);
+            draw
+        }
+    }
+
+    /// Le fichier `.pbc` de `constants` et `code`, chargé.
+    fn program(constants: &[i64], code: &[u8]) -> Program {
         let mut file = b"PBC1\x01\x00".to_vec();
         file.extend(u16::try_from(constants.len()).unwrap().to_be_bytes());
         for constant in constants {
@@ -278,7 +370,22 @@ mod tests {
         }
         file.extend(u32::try_from(code.len()).unwrap().to_be_bytes());
         file.extend(code);
-        let program = Program::load(&file).unwrap();
+        Program::load(&file).unwrap()
+    }
+
+    /// Un tour de `code` sur `memory`, sous un budget de 1000 : ce qu'il a
+    /// produit, et sa trace.
+    fn turn_on(memory: &mut Memory, constants: &[i64], code: &[u8]) -> (Outcome, Vec<i64>) {
+        let program = program(constants, code);
+        let mut machine = Machine::new(1000);
+        let outcome = machine.run(&program, memory, &mut Nobody).unwrap();
+        (outcome, machine.trace().to_vec())
+    }
+
+    /// Un tour de `code` sous `gas_budget`, sur une machine et une mémoire
+    /// neuves : ce qu'il a produit, et sa trace.
+    fn turn(constants: &[i64], code: &[u8], gas_budget: u16) -> (Outcome, Vec<i64>) {
+        let program = program(constants, code);
         let mut machine = Machine::new(gas_budget);
         let outcome = machine
             .run(&program, &mut Memory::new(), &mut Nobody)
@@ -313,7 +420,17 @@ mod tests {
     const DIV: u8 = 0x13;
     const MOD: u8 = 0x14;
     const NEG: u8 = 0x15;
+    const EQ: u8 = 0x20;
+    const LT: u8 = 0x21;
+    const GT: u8 = 0x22;
+    const NOT: u8 = 0x23;
+    const LOADX: u8 = 0x30;
+    const STOREX: u8 = 0x31;
+    const LOAD: u8 = 0x32;
+    const STORE: u8 = 0x33;
     const JUMPDEST: u8 = 0x43;
+    const RAND: u8 = 0x70;
+    const GAS: u8 = 0x71;
     const TRACE: u8 = 0xF0;
 
     /// `PUSHI16 1`, `PUSHI16 2`, `PUSHI16 3` : la pile `1 2 3`, 3 au sommet.
@@ -520,6 +637,185 @@ mod tests {
         let outcome = run(&[NEG, HALT], 1000);
         assert_eq!(outcome.fault, Some(Fault::StackUnderflow));
         assert_eq!(outcome.gas_used, 2);
+    }
+
+    #[test]
+    fn eq_lt_and_gt_answer_zero_or_one_and_compare_a_to_b() {
+        assert_eq!(binary(4, 4, EQ), [1]);
+        assert_eq!(binary(4, 5, EQ), [0]);
+        // `a b -- a<b` : `a` est dessous, `b` au sommet.
+        assert_eq!(binary(4, 5, LT), [1]);
+        assert_eq!(binary(5, 4, LT), [0]);
+        assert_eq!(binary(4, 4, LT), [0]);
+        assert_eq!(binary(5, 4, GT), [1]);
+        assert_eq!(binary(4, 5, GT), [0]);
+        assert_eq!(binary(4, 4, GT), [0]);
+    }
+
+    #[test]
+    fn lt_and_gt_are_signed() {
+        // En non signé, `-1` serait le plus grand des entiers.
+        assert_eq!(binary(-1, 1, LT), [1]);
+        assert_eq!(binary(-1, 1, GT), [0]);
+        assert_eq!(binary(i64::MIN, i64::MAX, LT), [1]);
+    }
+
+    #[test]
+    fn not_is_logical_one_only_for_zero() {
+        assert_eq!(traced(&[PUSHI16, 0, 0, NOT, TRACE, HALT]), [1]);
+        assert_eq!(traced(&[PUSHI16, 0, 5, NOT, TRACE, HALT]), [0]);
+        assert_eq!(traced(&[PUSHI16, 0xFF, 0xFF, NOT, TRACE, HALT]), [0]);
+    }
+
+    #[test]
+    fn a_comparison_short_of_values_underflows_and_has_paid() {
+        for opcode in [EQ, LT, GT] {
+            let outcome = run(&[PUSHI16, 0, 1, opcode, HALT], 1000);
+            assert_eq!(outcome.fault, Some(Fault::StackUnderflow), "{opcode:#04x}");
+            assert_eq!(outcome.gas_used, 3, "{opcode:#04x}");
+        }
+        let outcome = run(&[NOT, HALT], 1000);
+        assert_eq!(outcome.fault, Some(Fault::StackUnderflow));
+        assert_eq!(outcome.gas_used, 2);
+    }
+
+    #[test]
+    fn store_writes_a_cell_and_load_reads_it_back() {
+        let mut memory = Memory::new();
+        let code = [
+            PUSHI16, 0, 42, STORE, 7, LOAD, 7, TRACE, LOAD, 8, TRACE, HALT,
+        ];
+        let (outcome, trace) = turn_on(&mut memory, &[], &code);
+        assert_eq!(outcome.fault, None);
+        assert_eq!(trace, [42, 0]);
+        assert_eq!(memory.load(7), Ok(42));
+    }
+
+    #[test]
+    fn storex_and_loadx_take_the_address_from_the_stack() {
+        // `v addr --` : l'adresse est au sommet, la valeur dessous.
+        let mut memory = Memory::new();
+        let code = [
+            PUSHI16, 0, 42, PUSHI16, 0, 255, STOREX, PUSHI16, 0, 255, LOADX, TRACE, HALT,
+        ];
+        let (outcome, trace) = turn_on(&mut memory, &[], &code);
+        assert_eq!(outcome.fault, None);
+        assert_eq!(trace, [42]);
+        assert_eq!(memory.load(255), Ok(42));
+        assert_eq!(memory.load(42), Ok(0));
+    }
+
+    #[test]
+    fn the_memory_outlives_the_turn() {
+        let mut memory = Memory::new();
+        turn_on(&mut memory, &[], &[PUSHI16, 0, 9, STORE, 3, HALT]);
+        let (_, trace) = turn_on(&mut memory, &[], &[LOAD, 3, TRACE, HALT]);
+        assert_eq!(trace, [9]);
+    }
+
+    #[test]
+    fn an_address_outside_the_memory_is_out_of_bounds() {
+        // 256 et -1 : les deux adresses juste à côté de `0..=255`.
+        for addr in [256, -1] {
+            let mut memory = Memory::new();
+            let (outcome, _) = turn_on(&mut memory, &[addr], &[CONST, 0, 0, LOADX, HALT]);
+            assert_eq!(outcome.fault, Some(Fault::OutOfBounds), "LOADX {addr}");
+            assert_eq!(outcome.gas_used, 5, "LOADX {addr}");
+
+            let code = [PUSHI16, 0, 42, CONST, 0, 0, STOREX, HALT];
+            let (outcome, _) = turn_on(&mut memory, &[addr], &code);
+            assert_eq!(outcome.fault, Some(Fault::OutOfBounds), "STOREX {addr}");
+            assert_eq!(outcome.gas_used, 7, "STOREX {addr}");
+            assert_eq!(memory, Memory::new(), "STOREX {addr}");
+        }
+    }
+
+    #[test]
+    fn a_store_short_of_values_underflows_and_never_goes_out_of_bounds() {
+        let outcome = run(&[STORE, 0, HALT], 1000);
+        assert_eq!(outcome.fault, Some(Fault::StackUnderflow));
+        assert_eq!(outcome.gas_used, 4);
+
+        let outcome = run(&[LOADX, HALT], 1000);
+        assert_eq!(outcome.fault, Some(Fault::StackUnderflow));
+        assert_eq!(outcome.gas_used, 4);
+
+        // Une adresse invalide mais pas de valeur : c'est la valeur qui manque.
+        let (outcome, _) = turn(&[256], &[CONST, 0, 0, STOREX, HALT], 1000);
+        assert_eq!(outcome.fault, Some(Fault::StackUnderflow));
+        assert_eq!(outcome.gas_used, 6);
+    }
+
+    #[test]
+    fn a_fault_leaves_the_earlier_writes_in_the_memory() {
+        // La machine ne restaure rien : c'est le travail de l'appelant (D-012).
+        let mut memory = Memory::new();
+        let (outcome, _) = turn_on(&mut memory, &[], &[PUSHI16, 0, 9, STORE, 3, DROP]);
+        assert_eq!(outcome.fault, Some(Fault::StackUnderflow));
+        assert_eq!(memory.load(3), Ok(9));
+    }
+
+    #[test]
+    fn gas_pushes_what_is_left_after_its_own_charge() {
+        // B.7 : au budget 1000, un `GAS` en `pc = 0` empile 998.
+        assert_eq!(traced(&[GAS, TRACE, HALT]), [998]);
+        // `JUMPDEST` 1, `GAS` 2 : il reste 997.
+        assert_eq!(traced(&[JUMPDEST, GAS, TRACE, HALT]), [997]);
+        // Un budget de 2 exactement : `GAS` passe et lit zéro.
+        let (outcome, _) = turn(&[], &[GAS, HALT], 2);
+        assert_eq!((outcome.fault, outcome.gas_used), (None, 2));
+    }
+
+    #[test]
+    fn gas_on_a_full_stack_overflows() {
+        let full = [PUSHI16, 0, 1].repeat(64);
+        let outcome = run(&[&full[..], &[GAS, HALT]].concat(), 1000);
+        assert_eq!(outcome.fault, Some(Fault::StackOverflow));
+        assert_eq!(outcome.gas_used, 66);
+    }
+
+    #[test]
+    fn rand_pushes_what_the_environment_drew() {
+        let program = program(&[], &[RAND, TRACE, RAND, TRACE, HALT]);
+        let mut machine = Machine::new(1000);
+        let mut dice = Dice {
+            draws: vec![4, -7],
+            asked: 0,
+        };
+        let outcome = machine.run(&program, &mut Memory::new(), &mut dice);
+        // Deux `RAND` à 5, deux `TRACE` à 1.
+        assert_eq!(
+            outcome,
+            Ok(Outcome {
+                gas_used: 12,
+                fault: None
+            })
+        );
+        assert_eq!(machine.trace(), [4, -7]);
+        assert_eq!(dice.asked, 2);
+    }
+
+    #[test]
+    fn a_silent_environment_abandons_the_turn_without_an_outcome() {
+        let program = program(&[], &[RAND, HALT]);
+        let mut machine = Machine::new(1000);
+        let outcome = machine.run(&program, &mut Memory::new(), &mut Nobody);
+        assert_eq!(outcome, Err(Unavailable));
+    }
+
+    #[test]
+    fn a_rand_refused_for_gas_asks_nothing() {
+        let program = program(&[], &[RAND, HALT]);
+        let mut machine = Machine::new(4);
+        let mut dice = Dice {
+            draws: vec![4],
+            asked: 0,
+        };
+        let outcome = machine
+            .run(&program, &mut Memory::new(), &mut dice)
+            .unwrap();
+        assert_eq!(outcome.fault, Some(Fault::OutOfGas));
+        assert_eq!(dice.asked, 0);
     }
 
     #[test]
