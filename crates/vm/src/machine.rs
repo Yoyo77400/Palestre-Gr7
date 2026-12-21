@@ -184,8 +184,47 @@ impl Machine {
                 let value = self.stack.pop()?;
                 self.trace.push(value);
             }
-            // PROVISOIRE : les 32 instructions des blocs B8 à B16. Cette
-            // branche disparaît quand le `match` est complet.
+            I::Add => {
+                let b = self.stack.pop()?;
+                let a = self.stack.pop()?;
+                self.stack.push(a.wrapping_add(b))?;
+            }
+            I::Sub => {
+                let b = self.stack.pop()?;
+                let a = self.stack.pop()?;
+                self.stack.push(a.wrapping_sub(b))?;
+            }
+            I::Mul => {
+                let b = self.stack.pop()?;
+                let a = self.stack.pop()?;
+                self.stack.push(a.wrapping_mul(b))?;
+            }
+            I::Div => {
+                let b = self.stack.pop()?;
+                let a = self.stack.pop()?;
+                if b == 0 {
+                    return Err(Fault::DivByZero);
+                }
+                // `b` n'est pas nul : `None` ne peut plus être que
+                // `i64::MIN / -1`, qui enveloppé vaut `i64::MIN`.
+                self.stack.push(a.checked_div(b).unwrap_or(i64::MIN))?;
+            }
+            I::Mod => {
+                let b = self.stack.pop()?;
+                let a = self.stack.pop()?;
+                if b == 0 {
+                    return Err(Fault::DivByZero);
+                }
+                // Le reste a le signe de `a`. `None` ne peut plus être que
+                // `i64::MIN % -1`, qui vaut `0`.
+                self.stack.push(a.checked_rem(b).unwrap_or(0))?;
+            }
+            I::Neg => {
+                let a = self.stack.pop()?;
+                self.stack.push(a.wrapping_neg())?;
+            }
+            // PROVISOIRE : les 26 instructions qui restent. Cette branche
+            // disparaît quand le `match` est complet.
             _ => return Err(Fault::BadOpcode),
         }
         Ok(Flow::Next)
@@ -268,6 +307,12 @@ mod tests {
     const OVER: u8 = 0x06;
     const ROT: u8 = 0x07;
     const CONSTX: u8 = 0x08;
+    const ADD: u8 = 0x10;
+    const SUB: u8 = 0x11;
+    const MUL: u8 = 0x12;
+    const DIV: u8 = 0x13;
+    const MOD: u8 = 0x14;
+    const NEG: u8 = 0x15;
     const JUMPDEST: u8 = 0x43;
     const TRACE: u8 = 0xF0;
 
@@ -399,6 +444,82 @@ mod tests {
 
         let past_the_end = turn(&[7, -9], &[PUSHI16, 0, 2, CONSTX, HALT], 1000).0;
         assert_eq!(past_the_end.fault, Some(Fault::BadConst));
+    }
+
+    /// La trace de `a b OP TRACE HALT`, `a` et `b` venant de la table de
+    /// constantes pour pouvoir être n'importe quel `i64`.
+    fn binary(a: i64, b: i64, opcode: u8) -> Vec<i64> {
+        let code = [CONST, 0, 0, CONST, 0, 1, opcode, TRACE, HALT];
+        let (outcome, trace) = turn(&[a, b], &code, 1000);
+        assert_eq!(outcome.fault, None);
+        trace
+    }
+
+    #[test]
+    fn add_sub_and_mul_take_a_then_b() {
+        assert_eq!(binary(7, 5, ADD), [12]);
+        // `a b -- a-b` : `b` est au sommet, c'est lui qu'on retranche.
+        assert_eq!(binary(7, 5, SUB), [2]);
+        assert_eq!(binary(5, 7, SUB), [-2]);
+        assert_eq!(binary(7, -5, MUL), [-35]);
+    }
+
+    #[test]
+    fn an_overflow_wraps_and_is_never_a_fault() {
+        assert_eq!(binary(i64::MAX, 1, ADD), [i64::MIN]);
+        assert_eq!(binary(i64::MIN, 1, SUB), [i64::MAX]);
+        assert_eq!(binary(i64::MAX, 2, MUL), [-2]);
+        let code = [CONST, 0, 0, NEG, TRACE, HALT];
+        assert_eq!(turn(&[i64::MIN], &code, 1000).1, [i64::MIN]);
+    }
+
+    #[test]
+    fn div_truncates_toward_zero_and_mod_keeps_the_sign_of_a() {
+        assert_eq!(binary(7, 2, DIV), [3]);
+        assert_eq!(binary(-7, 2, DIV), [-3]);
+        assert_eq!(binary(7, -2, DIV), [-3]);
+        assert_eq!(binary(7, 2, MOD), [1]);
+        assert_eq!(binary(-7, 2, MOD), [-1]);
+        assert_eq!(binary(7, -2, MOD), [1]);
+    }
+
+    #[test]
+    fn min_divided_by_minus_one_wraps() {
+        assert_eq!(binary(i64::MIN, -1, DIV), [i64::MIN]);
+        assert_eq!(binary(i64::MIN, -1, MOD), [0]);
+    }
+
+    #[test]
+    fn neg_changes_the_sign() {
+        assert_eq!(traced(&[PUSHI16, 0, 5, NEG, TRACE, HALT]), [-5]);
+        assert_eq!(traced(&[PUSHI16, 0xFF, 0xFB, NEG, TRACE, HALT]), [5]);
+    }
+
+    #[test]
+    fn dividing_by_zero_faults_and_has_paid() {
+        for opcode in [DIV, MOD] {
+            // Deux `PUSHI16` à 1, puis 7 pour `DIV` ou `MOD`.
+            let outcome = run(&[PUSHI16, 0, 9, PUSHI16, 0, 0, opcode, HALT], 1000);
+            assert_eq!(outcome.fault, Some(Fault::DivByZero), "{opcode:#04x}");
+            assert_eq!(outcome.gas_used, 9, "{opcode:#04x}");
+        }
+    }
+
+    #[test]
+    fn a_missing_operand_underflows_before_the_zero_is_looked_at() {
+        // Un seul `0` sur la pile : il manque `a`, ce n'est pas `DivByZero`.
+        for opcode in [DIV, MOD] {
+            let outcome = run(&[PUSHI16, 0, 0, opcode, HALT], 1000);
+            assert_eq!(outcome.fault, Some(Fault::StackUnderflow), "{opcode:#04x}");
+        }
+        for opcode in [ADD, SUB, MUL] {
+            let outcome = run(&[PUSHI16, 0, 1, opcode, HALT], 1000);
+            assert_eq!(outcome.fault, Some(Fault::StackUnderflow), "{opcode:#04x}");
+            assert_eq!(outcome.gas_used, 3, "{opcode:#04x}");
+        }
+        let outcome = run(&[NEG, HALT], 1000);
+        assert_eq!(outcome.fault, Some(Fault::StackUnderflow));
+        assert_eq!(outcome.gas_used, 2);
     }
 
     #[test]

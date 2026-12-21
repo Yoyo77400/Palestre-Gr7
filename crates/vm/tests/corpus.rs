@@ -31,18 +31,23 @@ const DEFAULT_BUDGET: u16 = 1000;
 /// Cas, `gas_used`, `fault`, `trace`. Une ligne par cas : le tableau se relit
 /// à côté des `expected.json`.
 #[rustfmt::skip]
-const CASES: [(&str, u16, Option<Fault>, &[i64]); 11] = [
+const CASES: [(&str, u16, Option<Fault>, &[i64]); 16] = [
     ("004-decode-unknown-opcode",                         2, Some(Fault::BadOpcode),      &[1]),
     ("005-decode-truncated-operand",                      2, Some(Fault::Truncated),      &[7]),
     ("007-decode-pc-past-end",                            3, Some(Fault::PcOutOfRange),   &[5]),
     ("008-stack-overflow",                               65, Some(Fault::StackOverflow),  &[]),
     ("009-stack-underflow",                               1, Some(Fault::StackUnderflow), &[]),
     ("010-stack-over-on-one-value",                       2, Some(Fault::StackUnderflow), &[]),
+    ("011-arith-wrapping-add",                            5, None,                        &[i64::MIN]),
+    ("012-arith-min-divided-by-minus-one",               20, None,                        &[i64::MIN, 0]),
+    ("013-arith-signed-remainder",                       20, None,                        &[-1, -2]),
+    ("014-arith-div-by-zero",                             9, Some(Fault::DivByZero),      &[]),
     ("040-degenerate-empty-constant-table",               1, Some(Fault::BadConst),       &[]),
     ("046-stack-rot-turns-three-deep",                    7, None,                        &[1, 3, 2]),
     ("046b-stack-rot-turns-three-deep",                   3, Some(Fault::StackUnderflow), &[]),
     ("047b-stack-constx-reads-the-table-by-computation",  2, Some(Fault::StackUnderflow), &[]),
     ("048-stack-constx-outside-the-table",                3, Some(Fault::BadConst),       &[]),
+    ("202-arith-the-four-operations",                    39, None,                        &[22, 12, 85, 3, 2, -3]),
 ];
 
 #[test]
