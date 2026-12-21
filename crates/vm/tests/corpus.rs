@@ -31,7 +31,7 @@ const DEFAULT_BUDGET: u16 = 1000;
 /// Cas, `gas_used`, `fault`, `trace`. Une ligne par cas : le tableau se relit
 /// à côté des `expected.json`.
 #[rustfmt::skip]
-const CASES: [(&str, u16, Option<Fault>, &[i64]); 16] = [
+const CASES: [(&str, u16, Option<Fault>, &[i64]); 21] = [
     ("004-decode-unknown-opcode",                         2, Some(Fault::BadOpcode),      &[1]),
     ("005-decode-truncated-operand",                      2, Some(Fault::Truncated),      &[7]),
     ("007-decode-pc-past-end",                            3, Some(Fault::PcOutOfRange),   &[5]),
@@ -47,7 +47,12 @@ const CASES: [(&str, u16, Option<Fault>, &[i64]); 16] = [
     ("046b-stack-rot-turns-three-deep",                   3, Some(Fault::StackUnderflow), &[]),
     ("047b-stack-constx-reads-the-table-by-computation",  2, Some(Fault::StackUnderflow), &[]),
     ("048-stack-constx-outside-the-table",                3, Some(Fault::BadConst),       &[]),
+    ("055-gas-reports-what-is-left-after-its-charge",    11, None,                        &[998, 995, 990]),
+    ("062-gas-load-and-store-cost-one-less-than-the-popped-forms", 9, None,               &[5]),
+    ("063-fault-store-on-an-empty-stack-underflows",      4, Some(Fault::StackUnderflow), &[]),
     ("202-arith-the-four-operations",                    39, None,                        &[22, 12, 85, 3, 2, -3]),
+    ("203-arith-comparisons",                            28, None,                        &[1, 0, 1, 0, 1, 0]),
+    ("204-stack-memory-within-a-turn",                   32, None,                        &[42, 9, 42]),
 ];
 
 #[test]
