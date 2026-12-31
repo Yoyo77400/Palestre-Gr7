@@ -3,7 +3,7 @@
 use pbc::{Instruction as I, Program, decode_at};
 
 use crate::call_stack::CallStack;
-use crate::environment::{Environment, Unavailable};
+use crate::environment::{Action, Environment, Unavailable};
 use crate::fault::Fault;
 use crate::gas;
 use crate::memory::Memory;
@@ -63,6 +63,8 @@ pub struct Machine {
     stack: DataStack,
     calls: CallStack,
     trace: Trace,
+    /// Le robot a-t-il déjà agi pendant ce tour ?
+    acted: bool,
 }
 
 impl Machine {
@@ -77,6 +79,7 @@ impl Machine {
             stack: DataStack::new(),
             calls: CallStack::new(),
             trace: Trace::for_budget(gas_budget),
+            acted: false,
         }
     }
 
@@ -121,6 +124,7 @@ impl Machine {
         self.stack.clear();
         self.calls.clear();
         self.trace.clear();
+        self.acted = false;
         let code = program.code();
         let mut pc: usize = 0;
         let mut gas_left = self.gas_budget;
@@ -359,6 +363,21 @@ impl Machine {
                 let v = self.stack.pop()?;
                 memory.store(i64::from(k), v)?;
             }
+            I::Sense(k) => {
+                let answer = env.sense(k)?;
+                let v = answer?;
+                self.stack.push(v)?;
+            }
+            I::Act(k) => {
+                let arg = self.stack.pop()?;
+                let action = Action::from_code(k).ok_or(Fault::BadAction)?;
+                if self.acted {
+                    return Err(Fault::AlreadyActed.into());
+                }
+                self.acted = true;
+                let ok = env.act(action, arg)?;
+                self.stack.push(i64::from(ok))?;
+            }
             I::Rand => {
                 let v = env.rand()?;
                 self.stack.push(v)?;
@@ -438,6 +457,24 @@ mod tests {
         }
     }
 
+    /// Un faux monde : murs au nord et à l'ouest, et toute action réussit.
+    struct World;
+
+    impl Environment for World {
+        fn sense(&mut self, sensor: u8) -> Result<Result<i64, Fault>, Unavailable> {
+            match sensor {
+                8 => Ok(Ok(9)),
+                _ => Ok(Err(Fault::BadSensor)),
+            }
+        }
+        fn act(&mut self, _action: Action, _arg: i64) -> Result<bool, Unavailable> {
+            Ok(true)
+        }
+        fn rand(&mut self) -> Result<i64, Unavailable> {
+            Err(Unavailable)
+        }
+    }
+
     /// Le fichier `.pbc` de `constants` et `code`, chargé.
     fn program(constants: &[i64], code: &[u8]) -> Program {
         let mut file = b"PBC1\x01\x00".to_vec();
@@ -498,6 +535,7 @@ mod tests {
     const MOD: u8 = 0x14;
     const NEG: u8 = 0x15;
     const EQ: u8 = 0x20;
+    const SENSE: u8 = 0x60;
     const LT: u8 = 0x21;
     const GT: u8 = 0x22;
     const NOT: u8 = 0x23;
@@ -516,6 +554,7 @@ mod tests {
     const JZ: u8 = 0x41;
     const JNZ: u8 = 0x42;
     const JUMPDEST: u8 = 0x43;
+    const ACT: u8 = 0x61;
     const RAND: u8 = 0x70;
     const GAS: u8 = 0x71;
     const TRACE: u8 = 0xF0;
@@ -827,6 +866,69 @@ mod tests {
     fn jnz_jumps_only_on_non_zero() {
         assert_eq!(jump_if(0, JNZ), [9]);
         assert_eq!(jump_if(1, JNZ), []);
+    }
+
+    /// Un tour de `code` dans `World` : la faute et la trace.
+    fn in_world(code: &[u8]) -> (Option<Fault>, Vec<i64>) {
+        let mut machine = Machine::new(1000);
+        let outcome = machine
+            .run(&program(&[], code), &mut Memory::new(), &mut World)
+            .unwrap();
+        (outcome.fault, machine.trace().to_vec())
+    }
+
+    #[test]
+    fn sense_pushes_the_answer_of_the_world() {
+        assert_eq!(in_world(&[SENSE, 8, TRACE, HALT]), (None, vec![9]));
+    }
+
+    #[test]
+    fn an_unknown_sensor_faults() {
+        let (fault, _) = in_world(&[SENSE, 200, HALT]);
+        assert_eq!(fault, Some(Fault::BadSensor));
+    }
+
+    #[test]
+    fn a_robot_goes_only_where_there_is_no_wall() {
+        // Note 5 (« j'avance ») sauf s'il y a un mur dans cette direction.
+        let robot = |direction| {
+            in_world(&[
+                SENSE, 8, PUSHI16, 0, direction, AND, JNZ, 0, 4, PUSHI16, 0, 5, TRACE, JUMPDEST,
+                HALT,
+            ])
+        };
+        assert_eq!(robot(2), (None, vec![5])); // est : libre
+        assert_eq!(robot(1), (None, vec![])); // nord : mur
+    }
+
+    #[test]
+    fn act_pushes_one_when_the_action_succeeds() {
+        let code = [PUSHI16, 0, 1, ACT, 0, TRACE, HALT];
+        assert_eq!(in_world(&code), (None, vec![1]));
+    }
+
+    #[test]
+    fn a_second_act_in_the_same_turn_faults() {
+        let code = [PUSHI16, 0, 1, ACT, 0, ACT, 0, HALT];
+        assert_eq!(in_world(&code).0, Some(Fault::AlreadyActed));
+    }
+
+    #[test]
+    fn an_unknown_action_faults() {
+        let code = [PUSHI16, 0, 1, ACT, 9, HALT];
+        assert_eq!(in_world(&code).0, Some(Fault::BadAction));
+    }
+
+    #[test]
+    fn a_robot_can_act_again_on_the_next_turn() {
+        let program = program(&[], &[PUSHI16, 0, 1, ACT, 0, HALT]);
+        let mut machine = Machine::new(1000);
+        for _turn in 1..=2 {
+            let outcome = machine
+                .run(&program, &mut Memory::new(), &mut World)
+                .unwrap();
+            assert_eq!(outcome.fault, None);
+        }
     }
 
     #[test]
