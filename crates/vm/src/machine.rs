@@ -26,6 +26,8 @@ enum Flow {
     Next,
     /// Finir le tour.
     Halt,
+    /// Sauter à `target`.
+    Jump(usize),
 }
 
 /// Ce qui arrête un tour avant `HALT`.
@@ -135,8 +137,10 @@ impl Machine {
                 None => break Some(Fault::OutOfGas),
             };
             // Étapes 5 et 6 : exécuter, puis avancer.
-            match self.execute(instruction, program, memory, env, gas_left) {
-                Ok(Flow::Next) => pc = pc.wrapping_add(instruction.size()),
+            let next = pc.wrapping_add(instruction.size());
+            match self.execute(instruction, program, memory, env, gas_left, next) {
+                Ok(Flow::Next) => pc = next,
+                Ok(Flow::Jump(target)) => pc = target,
                 Ok(Flow::Halt) => break None,
                 Err(Interrupt::Fault(fault)) => break Some(fault),
                 Err(Interrupt::Unavailable) => return Err(Unavailable),
@@ -171,6 +175,7 @@ impl Machine {
         memory: &mut Memory,
         env: &mut E,
         gas_left: u16,
+        next: usize,
     ) -> Result<Flow, Interrupt> {
         match instruction {
             I::Halt => return Ok(Flow::Halt),
@@ -322,6 +327,24 @@ impl Machine {
                 };
                 self.stack.push(v)?;
             }
+            I::Jmp(d) => {
+                let target = next.checked_add_signed(isize::from(d));
+                return Ok(Flow::Jump(landing(program.code(), target)?));
+            }
+            I::Jz(d) => {
+                let c = self.stack.pop()?;
+                if c == 0 {
+                    let target = next.checked_add_signed(isize::from(d));
+                    return Ok(Flow::Jump(landing(program.code(), target)?));
+                }
+            }
+            I::Jnz(d) => {
+                let c = self.stack.pop()?;
+                if c != 0 {
+                    let target = next.checked_add_signed(isize::from(d));
+                    return Ok(Flow::Jump(landing(program.code(), target)?));
+                }
+            }
             I::LoadX => {
                 let addr = self.stack.pop()?;
                 self.stack.push(memory.load(addr)?)?;
@@ -341,11 +364,19 @@ impl Machine {
                 self.stack.push(v)?;
             }
             I::Gas => self.stack.push(i64::from(gas_left))?,
-            // PROVISOIRE : les 9 instructions qui restent. Cette branche
+            // PROVISOIRE : les 6 instructions qui restent. Cette branche
             // disparaît quand le `match` est complet.
             _ => return Err(Fault::BadOpcode.into()),
         }
         Ok(Flow::Next)
+    }
+}
+
+/// L'adresse `target`, si on a le droit d'y sauter (B.4).
+fn landing(code: &[u8], target: Option<usize>) -> Result<usize, Fault> {
+    match target {
+        Some(t) if code.get(t) == Some(&I::JumpDest.opcode()) => Ok(t),
+        _ => Err(Fault::BadJump),
     }
 }
 
@@ -481,6 +512,9 @@ mod tests {
     const STOREX: u8 = 0x31;
     const LOAD: u8 = 0x32;
     const STORE: u8 = 0x33;
+    const JMP: u8 = 0x40;
+    const JZ: u8 = 0x41;
+    const JNZ: u8 = 0x42;
     const JUMPDEST: u8 = 0x43;
     const RAND: u8 = 0x70;
     const GAS: u8 = 0x71;
@@ -759,6 +793,40 @@ mod tests {
             assert_eq!(binary(-1, n, SAR), [-1]);
             assert_eq!(binary(5, n, SAR), [0]);
         }
+    }
+
+    #[test]
+    fn jmp_skips_what_is_between() {
+        // Le saut passe par-dessus « pose 9, note ».
+        let code = [
+            JMP, 0, 4, PUSHI16, 0, 9, TRACE, JUMPDEST, PUSHI16, 0, 5, TRACE, HALT,
+        ];
+        assert_eq!(traced(&code), [5]);
+    }
+
+    #[test]
+    fn a_jump_elsewhere_than_on_a_jumpdest_faults() {
+        assert_eq!(run(&[JMP, 0, 0, HALT], 1000).fault, Some(Fault::BadJump));
+        assert_eq!(run(&[JMP, 0, 50, HALT], 1000).fault, Some(Fault::BadJump));
+    }
+
+    /// Pose `c`, tente le saut, et note 9 seulement si le saut n'a pas eu lieu.
+    fn jump_if(c: u8, opcode: u8) -> Vec<i64> {
+        traced(&[
+            PUSHI16, 0, c, opcode, 0, 4, PUSHI16, 0, 9, TRACE, JUMPDEST, HALT,
+        ])
+    }
+
+    #[test]
+    fn jz_jumps_only_on_zero() {
+        assert_eq!(jump_if(0, JZ), []);
+        assert_eq!(jump_if(1, JZ), [9]);
+    }
+
+    #[test]
+    fn jnz_jumps_only_on_non_zero() {
+        assert_eq!(jump_if(0, JNZ), [9]);
+        assert_eq!(jump_if(1, JNZ), []);
     }
 
     #[test]
