@@ -61,6 +61,22 @@ impl World {
         dx.wrapping_add(dy)
     }
 
+    /// `MOVE` : avance d'une case, et dit si c'était possible.
+    fn go(&mut self, direction: i64) -> bool {
+        let Some((x, y)) = self.me.neighbor(direction) else {
+            return false;
+        };
+        let free = matches!(self.board.cell(x, y), Some(Cell::Free(_)));
+        let occupied = self.other.is_alive() && self.other.x == x && self.other.y == y;
+        if !free || occupied {
+            return false;
+        }
+        self.me.x = x;
+        self.me.y = y;
+        self.me.energy = self.me.energy.wrapping_sub(1);
+        true
+    }
+
     /// Un nombre où chaque direction qui passe `test` allume son bit.
     fn mask(&self, test: impl Fn(i64, i64) -> bool) -> i64 {
         let mut mask = 0;
@@ -97,8 +113,12 @@ impl Environment for World {
         Ok(Ok(value))
     }
 
-    fn act(&mut self, _action: Action, _arg: i64) -> Result<bool, Unavailable> {
-        Ok(false) // PROVISOIRE : aucune action ne marche encore.
+    fn act(&mut self, action: Action, arg: i64) -> Result<bool, Unavailable> {
+        let ok = match action {
+            Action::Move => self.go(arg),
+            _ => false, // PROVISOIRE : ramasser, déposer et manger.
+        };
+        Ok(ok)
     }
 
     fn rand(&mut self) -> Result<i64, Unavailable> {
@@ -108,7 +128,7 @@ impl Environment for World {
 
 #[cfg(test)]
 mod tests {
-    use vm::{Environment, Fault};
+    use vm::{Action, Environment, Fault};
 
     use super::World;
     use crate::agent::Agent;
@@ -154,5 +174,24 @@ mod tests {
     fn a_dead_robot_is_not_seen() {
         assert_eq!(world(0).agents(), 0);
         assert_eq!(world(0).distance(), -1);
+    }
+
+    #[test]
+    fn moving_changes_the_position_and_costs_one_energy() {
+        let mut world = world(0); // adversaire mort : l'est est libre
+        assert_eq!(world.act(Action::Move, 1), Ok(true));
+        assert_eq!((world.me.x, world.me.y), (1, 0));
+        assert_eq!(world.me.energy, 99);
+    }
+
+    #[test]
+    fn a_blocked_move_fails_and_changes_nothing() {
+        let mut world = world(100);
+        // bord, adversaire vivant, mur, bord, direction inconnue
+        for direction in [0, 1, 2, 3, 9] {
+            assert_eq!(world.act(Action::Move, direction), Ok(false));
+        }
+        assert_eq!((world.me.x, world.me.y), (0, 0));
+        assert_eq!(world.me.energy, 100);
     }
 }
