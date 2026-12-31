@@ -31,7 +31,7 @@ const DEFAULT_BUDGET: u16 = 1000;
 /// Cas, `gas_used`, `fault`, `trace`. Une ligne par cas : le tableau se relit
 /// à côté des `expected.json`.
 #[rustfmt::skip]
-const CASES: [(&str, u16, Option<Fault>, &[i64]); 21] = [
+const CASES: [(&str, u16, Option<Fault>, &[i64]); 30] = [
     ("004-decode-unknown-opcode",                         2, Some(Fault::BadOpcode),      &[1]),
     ("005-decode-truncated-operand",                      2, Some(Fault::Truncated),      &[7]),
     ("007-decode-pc-past-end",                            3, Some(Fault::PcOutOfRange),   &[5]),
@@ -53,6 +53,15 @@ const CASES: [(&str, u16, Option<Fault>, &[i64]); 21] = [
     ("202-arith-the-four-operations",                    39, None,                        &[22, 12, 85, 3, 2, -3]),
     ("203-arith-comparisons",                            28, None,                        &[1, 0, 1, 0, 1, 0]),
     ("204-stack-memory-within-a-turn",                   32, None,                        &[42, 9, 42]),
+    ("044-bitwise-and-or-xor-bnot",                      17, None,                        &[4, 14, 10]),
+    ("044b-bitwise-and-or-xor-bnot",                     16, None,                        &[1, -1, 0, -6]),
+    ("045-bitwise-shifts-are-logical",                   24, None,                        &[i64::MAX, 4611686018427387902, 4611686018427387904]),
+    ("045b-bitwise-shifts-are-logical",                  21, None,                        &[0, 0, 1]),
+    ("049-bitwise-sar-propagates-the-sign",              27, None,                        &[-4, 9223372036854775804, -1]),
+    ("049b-bitwise-sar-propagates-the-sign",             28, None,                        &[-4, -3, 3]),
+    ("050-bitwise-sar-past-the-width",                   27, None,                        &[-1, 0, -1]),
+    ("050b-bitwise-sar-past-the-width",                  24, None,                        &[0, 0, -1]),
+    ("211-bitwise-flags",                                37, None,                        &[5, 4, 0, 4, 12, 3]),
 ];
 
 #[test]
