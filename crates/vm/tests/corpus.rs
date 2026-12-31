@@ -31,7 +31,7 @@ const DEFAULT_BUDGET: u16 = 1000;
 /// Cas, `gas_used`, `fault`, `trace`. Une ligne par cas : le tableau se relit
 /// à côté des `expected.json`.
 #[rustfmt::skip]
-const CASES: [(&str, u16, Option<Fault>, &[i64]); 30] = [
+const CASES: [(&str, u16, Option<Fault>, &[i64]); 37] = [
     ("004-decode-unknown-opcode",                         2, Some(Fault::BadOpcode),      &[1]),
     ("005-decode-truncated-operand",                      2, Some(Fault::Truncated),      &[7]),
     ("007-decode-pc-past-end",                            3, Some(Fault::PcOutOfRange),   &[5]),
@@ -62,6 +62,13 @@ const CASES: [(&str, u16, Option<Fault>, &[i64]); 30] = [
     ("050-bitwise-sar-past-the-width",                   27, None,                        &[-1, 0, -1]),
     ("050b-bitwise-sar-past-the-width",                  24, None,                        &[0, 0, -1]),
     ("211-bitwise-flags",                                37, None,                        &[5, 4, 0, 4, 12, 3]),
+    ("006-decode-jump-into-operand",                      3, None,                        &[]),
+    ("019-jump-base-is-the-next-instruction",             5, None,                        &[1]),
+    ("020-jump-out-of-bounds",                            4, Some(Fault::BadJump),        &[1]),
+    ("021-jump-onto-the-last-byte",                       3, Some(Fault::PcOutOfRange),   &[]),
+    ("022-jump-tight-loop",                              29, None,                        &[2, 1, 0]),
+    ("208-jump-sum-in-a-loop",                           64, None,                        &[15]),
+    ("212-gas-a-loop-that-watches-its-budget",          115, None,                        &[8]),
 ];
 
 #[test]
