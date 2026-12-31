@@ -38,6 +38,16 @@ impl Board {
         }
     }
 
+    /// Ajoute `amount` à la ressource en `(x, y)`, ou en retire s'il est négatif.
+    pub fn add_resource(&mut self, x: i64, y: i64, amount: i64) {
+        let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y)) else {
+            return;
+        };
+        if let Some(Cell::Free(n)) = self.cells.get_mut(y).and_then(|row| row.get_mut(x)) {
+            *n = n.wrapping_add(amount);
+        }
+    }
+
     /// La dernière colonne et la dernière ligne : `(x_max, y_max)`.
     #[must_use]
     pub fn max(&self) -> (i64, i64) {

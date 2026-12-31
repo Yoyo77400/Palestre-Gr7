@@ -1,5 +1,5 @@
 //! Le monde vu par le robot qui joue : le plateau et les deux robots
-
+use std::cmp::Ordering;
 use vm::{Action, Environment, Fault, Unavailable};
 
 use crate::agent::Agent;
@@ -77,6 +77,74 @@ impl World {
         true
     }
 
+    /// `TAKE` : ramasse au plus 5 de ressource sur la case.
+    fn take(&mut self) -> bool {
+        let amount = self.board.resource(self.me.x, self.me.y).min(5);
+        self.board
+            .add_resource(self.me.x, self.me.y, amount.wrapping_neg());
+        self.me.carried = self.me.carried.wrapping_add(amount);
+        true
+    }
+
+    /// `DROP` : dépose de la ressource, au plus ce qu'il porte.
+    fn put_down(&mut self, wanted: i64) -> bool {
+        if wanted < 0 {
+            return false;
+        }
+        let amount = wanted.min(self.me.carried);
+        self.me.carried = self.me.carried.wrapping_sub(amount);
+        self.board.add_resource(self.me.x, self.me.y, amount);
+        true
+    }
+
+    /// `EAT` : mange de la ressource, 10 d'énergie par unité.
+    fn eat(&mut self, wanted: i64) -> bool {
+        if wanted < 0 {
+            return false;
+        }
+        let amount = wanted.min(self.me.carried);
+        self.me.carried = self.me.carried.wrapping_sub(amount);
+        self.me.energy = self.me.energy.wrapping_add(amount.wrapping_mul(10));
+        true
+    }
+
+    /// Passe la main à l'autre robot : il devient `me`.
+    pub fn swap(&mut self) {
+        std::mem::swap(&mut self.me, &mut self.other);
+    }
+
+    /// Fin du tour d'un robot : il perd 1 d'énergie (E.2). S'il en meurt, ce
+    /// qu'il portait tombe sur sa case.
+    pub fn end_turn(&mut self) {
+        self.me.energy = self.me.energy.wrapping_sub(1);
+        if !self.me.is_alive() {
+            self.board
+                .add_resource(self.me.x, self.me.y, self.me.carried);
+            self.me.carried = 0;
+        }
+    }
+
+    /// Passe au tour suivant, ou rend `false` si la partie est finie (E.5).
+    pub fn next_turn(&mut self) -> bool {
+        if self.turn >= self.turns_max || !self.me.is_alive() || !self.other.is_alive() {
+            return false;
+        }
+        self.turn = self.turn.wrapping_add(1);
+        true
+    }
+
+    /// Le numéro du gagnant, ou `None` pour un match nul (E.5).
+    #[must_use]
+    pub fn winner(&self) -> Option<i64> {
+        let mine = (self.me.carried, self.me.energy);
+        let theirs = (self.other.carried, self.other.energy);
+        match mine.cmp(&theirs) {
+            Ordering::Greater => Some(self.me.id),
+            Ordering::Less => Some(self.other.id),
+            Ordering::Equal => None,
+        }
+    }
+
     /// Un nombre où chaque direction qui passe `test` allume son bit.
     fn mask(&self, test: impl Fn(i64, i64) -> bool) -> i64 {
         let mut mask = 0;
@@ -116,7 +184,9 @@ impl Environment for World {
     fn act(&mut self, action: Action, arg: i64) -> Result<bool, Unavailable> {
         let ok = match action {
             Action::Move => self.go(arg),
-            _ => false, // PROVISOIRE : ramasser, déposer et manger.
+            Action::Take => self.take(),
+            Action::Drop => self.put_down(arg),
+            Action::Eat => self.eat(arg),
         };
         Ok(ok)
     }
@@ -193,5 +263,47 @@ mod tests {
         }
         assert_eq!((world.me.x, world.me.y), (0, 0));
         assert_eq!(world.me.energy, 100);
+    }
+
+    #[test]
+    fn a_robot_takes_eats_and_drops() {
+        let mut world = world(0);
+        world.me.x = 1; // sur la case qui a 5 de ressource
+        assert_eq!(world.act(Action::Take, 0), Ok(true));
+        assert_eq!((world.me.carried, world.board.resource(1, 0)), (5, 0));
+
+        assert_eq!(world.act(Action::Eat, 2), Ok(true));
+        assert_eq!((world.me.carried, world.me.energy), (3, 120));
+
+        assert_eq!(world.act(Action::Drop, 100), Ok(true)); // au plus ce qu'il porte
+        assert_eq!((world.me.carried, world.board.resource(1, 0)), (0, 3));
+    }
+
+    #[test]
+    fn a_negative_quantity_fails() {
+        let mut world = world(100);
+        assert_eq!(world.act(Action::Eat, -1), Ok(false));
+        assert_eq!(world.act(Action::Drop, -1), Ok(false));
+    }
+
+    #[test]
+    fn a_robot_that_dies_drops_what_it_carries() {
+        let mut world = world(100);
+        world.me.energy = 1;
+        world.me.carried = 4;
+        world.end_turn();
+        assert!(!world.me.is_alive());
+        assert_eq!((world.me.carried, world.board.resource(0, 0)), (0, 4));
+        assert!(!world.next_turn());
+    }
+
+    #[test]
+    fn the_winner_carries_more_then_has_more_energy() {
+        let mut world = world(100);
+        assert_eq!(world.winner(), None);
+        world.other.energy = 101;
+        assert_eq!(world.winner(), Some(1));
+        world.me.carried = 1;
+        assert_eq!(world.winner(), Some(0));
     }
 }
