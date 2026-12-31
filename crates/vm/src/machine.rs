@@ -276,6 +276,52 @@ impl Machine {
                 let a = self.stack.pop()?;
                 self.stack.push(i64::from(a == 0))?;
             }
+            I::BNot => {
+                let a = self.stack.pop()?;
+                self.stack.push(!a)?;
+            }
+            I::And => {
+                let b = self.stack.pop()?;
+                let a = self.stack.pop()?;
+                self.stack.push(a & b)?;
+            }
+            I::Or => {
+                let b = self.stack.pop()?;
+                let a = self.stack.pop()?;
+                self.stack.push(a | b)?;
+            }
+            I::Xor => {
+                let b = self.stack.pop()?;
+                let a = self.stack.pop()?;
+                self.stack.push(a ^ b)?;
+            }
+            I::Shl => {
+                let n = self.stack.pop()?;
+                let a = self.stack.pop()?;
+                let v = match n {
+                    0..=63 => ((a as u64) << n) as i64,
+                    _ => 0,
+                };
+                self.stack.push(v)?;
+            }
+            I::Shr => {
+                let n = self.stack.pop()?;
+                let a = self.stack.pop()?;
+                let v = match n {
+                    0..=63 => ((a as u64) >> n) as i64,
+                    _ => 0,
+                };
+                self.stack.push(v)?;
+            }
+            I::Sar => {
+                let n = self.stack.pop()?;
+                let a = self.stack.pop()?;
+                let v = match n {
+                    0..=63 => a >> n,
+                    _ => a >> 63,
+                };
+                self.stack.push(v)?;
+            }
             I::LoadX => {
                 let addr = self.stack.pop()?;
                 self.stack.push(memory.load(addr)?)?;
@@ -295,7 +341,7 @@ impl Machine {
                 self.stack.push(v)?;
             }
             I::Gas => self.stack.push(i64::from(gas_left))?,
-            // PROVISOIRE : les 16 instructions qui restent. Cette branche
+            // PROVISOIRE : les 9 instructions qui restent. Cette branche
             // disparaît quand le `match` est complet.
             _ => return Err(Fault::BadOpcode.into()),
         }
@@ -424,6 +470,13 @@ mod tests {
     const LT: u8 = 0x21;
     const GT: u8 = 0x22;
     const NOT: u8 = 0x23;
+    const AND: u8 = 0x24;
+    const OR: u8 = 0x25;
+    const XOR: u8 = 0x26;
+    const SHL: u8 = 0x27;
+    const SHR: u8 = 0x28;
+    const BNOT: u8 = 0x29;
+    const SAR: u8 = 0x2D;
     const LOADX: u8 = 0x30;
     const STOREX: u8 = 0x31;
     const LOAD: u8 = 0x32;
@@ -665,6 +718,47 @@ mod tests {
         assert_eq!(traced(&[PUSHI16, 0, 0, NOT, TRACE, HALT]), [1]);
         assert_eq!(traced(&[PUSHI16, 0, 5, NOT, TRACE, HALT]), [0]);
         assert_eq!(traced(&[PUSHI16, 0xFF, 0xFF, NOT, TRACE, HALT]), [0]);
+    }
+
+    #[test]
+    fn and_keeps_common_bits_and_or_merges_them() {
+        assert_eq!(binary(12, 10, AND), [8]);
+        assert_eq!(binary(12, 10, OR), [14]);
+    }
+
+    #[test]
+    fn xor_keeps_the_bits_that_differ() {
+        assert_eq!(binary(12, 10, XOR), [6]);
+        assert_eq!(binary(12, 12, XOR), [0]);
+    }
+
+    #[test]
+    fn bnot_flips_every_bit() {
+        assert_eq!(traced(&[PUSHI16, 0, 0, BNOT, TRACE, HALT]), [-1]);
+        assert_eq!(traced(&[PUSHI16, 0, 5, BNOT, TRACE, HALT]), [-6]);
+    }
+
+    #[test]
+    fn shl_and_shr_fill_with_zeros() {
+        assert_eq!(binary(3, 2, SHL), [12]);
+        assert_eq!(binary(12, 2, SHR), [3]);
+        assert_eq!(binary(-1, 1, SHR), [i64::MAX]);
+    }
+
+    #[test]
+    fn sar_keeps_the_sign() {
+        assert_eq!(binary(12, 2, SAR), [3]);
+        assert_eq!(binary(-7, 1, SAR), [-4]);
+    }
+
+    #[test]
+    fn a_shift_count_out_of_range_is_not_a_fault() {
+        for n in [64, -1] {
+            assert_eq!(binary(-1, n, SHL), [0]);
+            assert_eq!(binary(-1, n, SHR), [0]);
+            assert_eq!(binary(-1, n, SAR), [-1]);
+            assert_eq!(binary(5, n, SAR), [0]);
+        }
     }
 
     #[test]
