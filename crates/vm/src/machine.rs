@@ -383,7 +383,7 @@ impl Machine {
                 self.stack.push(v)?;
             }
             I::Gas => self.stack.push(i64::from(gas_left))?,
-            // PROVISOIRE : les 6 instructions qui restent. Cette branche
+            // PROVISOIRE : les4 instructions qui restent. Cette branche
             // disparaît quand le `match` est complet.
             _ => return Err(Fault::BadOpcode.into()),
         }

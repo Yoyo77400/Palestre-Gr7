@@ -145,6 +145,12 @@ impl World {
         }
     }
 
+    /// Les deux robots : celui qui joue, puis l'autre.
+    #[must_use]
+    pub fn robots(&self) -> (&Agent, &Agent) {
+        (&self.me, &self.other)
+    }
+
     /// Un nombre où chaque direction qui passe `test` allume son bit.
     fn mask(&self, test: impl Fn(i64, i64) -> bool) -> i64 {
         let mut mask = 0;
