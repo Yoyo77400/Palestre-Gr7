@@ -17,6 +17,10 @@ version = "0.1.0"
 [[package]]
 name = "palestre"
 version = "0.1.0"
+dependencies = [
+ "arena",
+ "pbc",
+]
 
 [[package]]
 name = "pbc"

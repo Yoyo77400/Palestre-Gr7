@@ -46,15 +46,17 @@ impl Player {
 /// Joue la partie entière, et rend le monde tel qu'il est à la fin.
 #[must_use]
 pub fn play(mut world: World, mut first: Player, mut second: Player) -> World {
-    loop {
-        first.play_turn(&mut world);
-        world.swap();
-        second.play_turn(&mut world);
-        world.swap();
-        if !world.next_turn() {
-            return world;
-        }
-    }
+    while play_round(&mut world, &mut first, &mut second) {}
+    world
+}
+
+/// Joue un tour de chaque robot, et dit si la partie continue.
+pub fn play_round(world: &mut World, first: &mut Player, second: &mut Player) -> bool {
+    first.play_turn(world);
+    world.swap();
+    second.play_turn(world);
+    world.swap();
+    world.next_turn()
 }
 
 #[cfg(test)]
