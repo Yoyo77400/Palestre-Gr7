@@ -8,5 +8,5 @@ mod world;
 
 pub use agent::Agent;
 pub use board::{Board, Cell};
-pub use game::{Player, play};
+pub use game::{Player, play, play_round};
 pub use world::World;
