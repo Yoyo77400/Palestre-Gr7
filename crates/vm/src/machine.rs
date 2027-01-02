@@ -3,7 +3,7 @@
 use pbc::{Instruction as I, Program, decode_at};
 
 use crate::call_stack::CallStack;
-use crate::environment::{Action, Environment, Unavailable};
+use crate::environment::{Action, Attempt, Environment, Unavailable};
 use crate::fault::Fault;
 use crate::gas;
 use crate::memory::Memory;
@@ -63,8 +63,8 @@ pub struct Machine {
     stack: DataStack,
     calls: CallStack,
     trace: Trace,
-    /// Le robot a-t-il déjà agi pendant ce tour ?
-    acted: bool,
+    /// L'action déjà tentée pendant ce tour, s'il y en a une.
+    act: Option<Attempt>,
 }
 
 impl Machine {
@@ -79,7 +79,7 @@ impl Machine {
             stack: DataStack::new(),
             calls: CallStack::new(),
             trace: Trace::for_budget(gas_budget),
-            acted: false,
+            act: None,
         }
     }
 
@@ -124,7 +124,7 @@ impl Machine {
         self.stack.clear();
         self.calls.clear();
         self.trace.clear();
-        self.acted = false;
+        self.act = None;
         let code = program.code();
         let mut pc: usize = 0;
         let mut gas_left = self.gas_budget;
@@ -163,6 +163,14 @@ impl Machine {
     #[must_use]
     pub fn trace(&self) -> &[i64] {
         self.trace.values()
+    }
+
+    /// L'action tentée pendant le dernier tour, ou `None`.
+    ///
+    /// Comme la trace, une faute ne l'efface pas (E.2).
+    #[must_use]
+    pub fn act(&self) -> Option<Attempt> {
+        self.act
     }
 
     /// Étape 5 de B.2 : l'effet d'une instruction dont le gaz est déjà payé.
@@ -392,11 +400,12 @@ impl Machine {
             I::Act(k) => {
                 let arg = self.stack.pop()?;
                 let action = Action::from_code(k).ok_or(Fault::BadAction)?;
-                if self.acted {
+                if self.act.is_some() {
                     return Err(Fault::AlreadyActed.into());
                 }
-                self.acted = true;
                 let ok = env.act(action, arg)?;
+                // on garde tout : `palestre exec` doit le renvoyer dans RESULT
+                self.act = Some(Attempt { action, arg, ok });
                 self.stack.push(i64::from(ok))?;
             }
             I::Rand => {
@@ -434,7 +443,7 @@ fn constant(constants: &[i64], k: i64) -> Result<i64, Fault> {
 #[cfg(test)]
 mod tests {
     use super::{Machine, Outcome};
-    use crate::environment::{Action, Environment, Unavailable};
+    use crate::environment::{Action, Attempt, Environment, Unavailable};
     use crate::fault::Fault;
     use crate::memory::Memory;
     use pbc::Program;
@@ -994,6 +1003,25 @@ mod tests {
     fn an_unknown_action_faults() {
         let code = [PUSHI16, 0, 1, ACT, 9, HALT];
         assert_eq!(in_world(&code).0, Some(Fault::BadAction));
+    }
+
+    #[test]
+    fn the_machine_remembers_the_first_act_even_after_a_fault() {
+        // le 2e ACT plante, mais on garde bien le premier (MOVE 1)
+        let twice = program(&[], &[PUSHI16, 0, 1, ACT, 0, ACT, 0, HALT]);
+        let mut machine = Machine::new(1000);
+        machine.run(&twice, &mut Memory::new(), &mut World).unwrap();
+        let first = Attempt {
+            action: Action::Move,
+            arg: 1,
+            ok: true,
+        };
+        assert_eq!(machine.act(), Some(first));
+
+        // tour suivant sans action : on repart de zéro
+        let idle = program(&[], &[HALT]);
+        machine.run(&idle, &mut Memory::new(), &mut World).unwrap();
+        assert_eq!(machine.act(), None);
     }
 
     #[test]

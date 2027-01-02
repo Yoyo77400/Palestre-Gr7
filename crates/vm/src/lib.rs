@@ -11,7 +11,7 @@ pub mod stack;
 pub mod trace;
 
 pub use call_stack::CallStack;
-pub use environment::{Action, Environment, Unavailable};
+pub use environment::{Action, Attempt, Environment, Unavailable};
 pub use fault::Fault;
 pub use machine::{Machine, Outcome};
 pub use memory::Memory;

@@ -42,6 +42,35 @@ pub enum Fault {
 }
 
 impl Fault {
+    /// Les quinze fautes, dans l'ordre de B.5.
+    const ALL: [Self; 15] = [
+        Self::BadConst,
+        Self::BadOpcode,
+        Self::Truncated,
+        Self::PcOutOfRange,
+        Self::BadJump,
+        Self::StackUnderflow,
+        Self::StackOverflow,
+        Self::CallStackOverflow,
+        Self::CallStackUnderflow,
+        Self::OutOfGas,
+        Self::DivByZero,
+        Self::OutOfBounds,
+        Self::BadSensor,
+        Self::BadAction,
+        Self::AlreadyActed,
+    ];
+
+    /// La faute qui porte ce nom, ou `None` si aucune ne s'appelle comme ça.
+    ///
+    /// `BadHeader` rend `None` : c'est une erreur de chargement, pas une faute
+    /// d'exécution (K.3).
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        // on réutilise `name()`, comme ça les noms sont écrits qu'une fois
+        Self::ALL.into_iter().find(|fault| fault.name() == name)
+    }
+
     /// Le nom de la faute, chaîne exacte et normative de B.5.
     ///
     /// C'est elle qui s'écrit dans le champ `fault` d'un `RESULT` (K.3).
@@ -116,6 +145,20 @@ mod tests {
         "BadAction",
         "AlreadyActed",
     ];
+
+    #[test]
+    fn every_fault_is_found_back_by_its_name_except_bad_header() {
+        for name in B5 {
+            let found = F::from_name(name).map(F::name);
+            let expected = if name == "BadHeader" {
+                None
+            } else {
+                Some(name)
+            };
+            assert_eq!(found, expected);
+        }
+        assert_eq!(F::from_name("outofgas"), None);
+    }
 
     #[test]
     fn load_error_and_fault_together_name_the_sixteen_faults_of_b5() {
