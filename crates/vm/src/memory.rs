@@ -23,6 +23,18 @@ impl Memory {
         }
     }
 
+    /// Une mémoire déjà remplie avec ces 256 valeurs.
+    #[must_use]
+    pub const fn from_cells(cells: [i64; MEMORY_SIZE]) -> Self {
+        Self { cells }
+    }
+
+    /// Les 256 cellules, dans l'ordre des adresses.
+    #[must_use]
+    pub const fn cells(&self) -> &[i64] {
+        &self.cells
+    }
+
     /// Lit la cellule à l'adresse `addr`.
     ///
     /// # Errors
@@ -68,7 +80,7 @@ impl Default for Memory {
 
 #[cfg(test)]
 mod tests {
-    use super::Memory;
+    use super::{MEMORY_SIZE, Memory};
     use crate::fault::Fault;
 
     #[test]
@@ -85,6 +97,17 @@ mod tests {
         memory.store(255, i64::MAX).unwrap();
         assert_eq!(memory.load(0), Ok(-1));
         assert_eq!(memory.load(255), Ok(i64::MAX));
+    }
+
+    #[test]
+    fn a_memory_gives_back_the_cells_it_was_made_from() {
+        let mut cells = [0; MEMORY_SIZE];
+        cells[0] = 42;
+        cells[255] = -1;
+        let memory = Memory::from_cells(cells);
+        assert_eq!(memory.load(0), Ok(42));
+        assert_eq!(memory.load(255), Ok(-1));
+        assert_eq!(memory.cells(), cells);
     }
 
     #[test]

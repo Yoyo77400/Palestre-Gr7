@@ -30,6 +30,28 @@ impl Action {
             _ => None,
         }
     }
+
+    /// Le nom de l'action, tel qu'il s'écrit dans un message (K.3).
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Move => "MOVE",
+            Self::Take => "TAKE",
+            Self::Drop => "DROP",
+            Self::Eat => "EAT",
+        }
+    }
+}
+
+/// L'action tentée pendant un tour, réussie ou pas (K.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Attempt {
+    /// Ce que le robot a voulu faire.
+    pub action: Action,
+    /// L'argument donné à `ACT`.
+    pub arg: i64,
+    /// Est-ce que ça a marché ?
+    pub ok: bool,
 }
 
 /// L'environnement n'a pas pu répondre.
@@ -111,6 +133,12 @@ mod tests {
         assert_eq!(Action::from_code(1), Some(Action::Take));
         assert_eq!(Action::from_code(2), Some(Action::Drop));
         assert_eq!(Action::from_code(3), Some(Action::Eat));
+    }
+
+    #[test]
+    fn the_four_actions_have_the_names_of_k3() {
+        let names = [0, 1, 2, 3].map(|k| Action::from_code(k).unwrap().name());
+        assert_eq!(names, ["MOVE", "TAKE", "DROP", "EAT"]);
     }
 
     #[test]
