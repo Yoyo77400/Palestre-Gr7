@@ -33,6 +33,5 @@ cargo test --workspace
 
 ## Ce qui manque encore
 
-- `JMPX`, `CALL`, `CALLX` et `RETURN` rendent `BadOpcode` ;
 - `palestre exec` n'existe pas encore ;
 - dans l'arène, `RAND` répond toujours `0`.

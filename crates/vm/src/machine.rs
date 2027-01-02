@@ -349,6 +349,27 @@ impl Machine {
                     return Ok(Flow::Jump(landing(program.code(), target)?));
                 }
             }
+            I::JmpX => {
+                // ici la cible est absolue, du coup pas de calcul avec `next`
+                let t = self.stack.pop()?;
+                let target = usize::try_from(t).ok();
+                return Ok(Flow::Jump(landing(program.code(), target)?));
+            }
+            I::Call(d) => {
+                // on note où revenir avant de sauter, sinon on est perdu
+                self.calls.push(next)?;
+                let target = next.checked_add_signed(isize::from(d));
+                return Ok(Flow::Jump(landing(program.code(), target)?));
+            }
+            I::CallX => {
+                // on dépile la cible d'abord : si la pile est vide, on note rien
+                let t = self.stack.pop()?;
+                self.calls.push(next)?;
+                let target = usize::try_from(t).ok();
+                return Ok(Flow::Jump(landing(program.code(), target)?));
+            }
+            // pas de `landing` ici : au retour, pas besoin de JUMPDEST (B.4)
+            I::Ret => return Ok(Flow::Jump(self.calls.pop()?)),
             I::LoadX => {
                 let addr = self.stack.pop()?;
                 self.stack.push(memory.load(addr)?)?;
@@ -383,9 +404,6 @@ impl Machine {
                 self.stack.push(v)?;
             }
             I::Gas => self.stack.push(i64::from(gas_left))?,
-            // PROVISOIRE : les4 instructions qui restent. Cette branche
-            // disparaît quand le `match` est complet.
-            _ => return Err(Fault::BadOpcode.into()),
         }
         Ok(Flow::Next)
     }
@@ -554,6 +572,10 @@ mod tests {
     const JZ: u8 = 0x41;
     const JNZ: u8 = 0x42;
     const JUMPDEST: u8 = 0x43;
+    const JMPX: u8 = 0x44;
+    const CALL: u8 = 0x50;
+    const RETURN: u8 = 0x51;
+    const CALLX: u8 = 0x52;
     const ACT: u8 = 0x61;
     const RAND: u8 = 0x70;
     const GAS: u8 = 0x71;
@@ -866,6 +888,61 @@ mod tests {
     fn jnz_jumps_only_on_non_zero() {
         assert_eq!(jump_if(0, JNZ), [9]);
         assert_eq!(jump_if(1, JNZ), []);
+    }
+
+    #[test]
+    fn jmpx_jumps_to_an_absolute_address() {
+        // on vise le JUMPDEST en 8, donc le 9 est jamais noté
+        let code = [
+            PUSHI16, 0, 8, JMPX, PUSHI16, 0, 9, TRACE, JUMPDEST, PUSHI16, 0, 5, TRACE, HALT,
+        ];
+        assert_eq!(traced(&code), [5]);
+    }
+
+    #[test]
+    fn jmpx_and_callx_refuse_a_bad_target() {
+        // négatif, trop loin, et une case qui est pas un JUMPDEST
+        for target in [-1, i64::MIN, 500, i64::MAX, 4] {
+            for opcode in [JMPX, CALLX] {
+                let (outcome, _) = turn(&[target], &[CONST, 0, 0, opcode, HALT], 1000);
+                assert_eq!(outcome.fault, Some(Fault::BadJump), "cible {target}");
+            }
+        }
+    }
+
+    #[test]
+    fn call_comes_back_right_after_itself() {
+        // le sous-programme pose 7, puis on revient sur TRACE (même pas un JUMPDEST)
+        let code = [CALL, 0, 2, TRACE, HALT, JUMPDEST, PUSHI16, 0, 7, RETURN];
+        assert_eq!(traced(&code), [7]);
+    }
+
+    #[test]
+    fn callx_comes_back_like_call() {
+        let code = [
+            PUSHI16, 0, 6, CALLX, TRACE, HALT, JUMPDEST, PUSHI16, 0, 7, RETURN,
+        ];
+        assert_eq!(traced(&code), [7]);
+    }
+
+    #[test]
+    fn return_without_a_call_faults() {
+        let outcome = run(&[RETURN], 1000);
+        assert_eq!(outcome.fault, Some(Fault::CallStackUnderflow));
+        assert_eq!(outcome.gas_used, 4);
+    }
+
+    #[test]
+    fn the_calls_are_forgotten_on_the_next_turn() {
+        // chaque tour laisse un appel ouvert : sans le reset, le 17e tour planterait
+        let program = program(&[], &[CALL, 0, 0, JUMPDEST, HALT]);
+        let mut machine = Machine::new(1000);
+        for _turn in 1..=17 {
+            let outcome = machine
+                .run(&program, &mut Memory::new(), &mut Nobody)
+                .unwrap();
+            assert_eq!(outcome.fault, None);
+        }
     }
 
     /// Un tour de `code` dans `World` : la faute et la trace.

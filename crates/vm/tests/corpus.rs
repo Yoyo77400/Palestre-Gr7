@@ -31,7 +31,7 @@ const DEFAULT_BUDGET: u16 = 1000;
 /// Cas, `gas_used`, `fault`, `trace`. Une ligne par cas : le tableau se relit
 /// à côté des `expected.json`.
 #[rustfmt::skip]
-const CASES: [(&str, u16, Option<Fault>, &[i64]); 37] = [
+const CASES: [(&str, u16, Option<Fault>, &[i64]); 47] = [
     ("004-decode-unknown-opcode",                         2, Some(Fault::BadOpcode),      &[1]),
     ("005-decode-truncated-operand",                      2, Some(Fault::Truncated),      &[7]),
     ("007-decode-pc-past-end",                            3, Some(Fault::PcOutOfRange),   &[5]),
@@ -69,6 +69,16 @@ const CASES: [(&str, u16, Option<Fault>, &[i64]); 37] = [
     ("022-jump-tight-loop",                              29, None,                        &[2, 1, 0]),
     ("208-jump-sum-in-a-loop",                           64, None,                        &[15]),
     ("212-gas-a-loop-that-watches-its-budget",          115, None,                        &[8]),
+    ("023-call-stack-overflow",                         118, Some(Fault::CallStackOverflow), &[]),
+    ("024-call-return-without-a-frame",                  17, Some(Fault::CallStackUnderflow), &[7]),
+    ("051-jump-jmpx-target-is-absolute",                  7, None,                        &[7]),
+    ("052-jump-jmpx-target-out-of-range",                 4, Some(Fault::BadJump),        &[]),
+    ("052b-jump-jmpx-target-out-of-range",                4, Some(Fault::BadJump),        &[]),
+    ("053-jump-jmpx-target-without-the-marker",           4, Some(Fault::BadJump),        &[]),
+    ("053b-jump-jmpx-target-without-the-marker",          7, None,                        &[9]),
+    ("054-call-callx-returns-like-call",                 15, None,                        &[42]),
+    ("054b-call-callx-returns-like-call",                 7, Some(Fault::StackUnderflow), &[]),
+    ("209-call-a-subroutine-twice",                      32, None,                        &[9, 144]),
 ];
 
 #[test]
