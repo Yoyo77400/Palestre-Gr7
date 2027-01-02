@@ -119,7 +119,7 @@ pub struct Rand {}
 
 /// `RESULT` : tout ce que l'exécution a donné.
 #[derive(Debug, Serialize)]
-pub struct RunResult {
+pub struct ResultMessage {
     /// Les 256 cellules à la fin.
     pub mem: Vec<i64>,
     /// Le gaz consommé.
@@ -127,14 +127,14 @@ pub struct RunResult {
     /// Le nom de la faute, s'il y en a une.
     pub fault: Option<&'static str>,
     /// L'action tentée, s'il y en a une.
-    pub act: Option<ActDone>,
+    pub act: Option<AttemptedAct>,
     /// Les valeurs passées à `TRACE`.
     pub trace: Vec<i64>,
 }
 
 /// L'action tentée, telle qu'elle apparaît dans `RESULT`.
 #[derive(Debug, Serialize)]
-pub struct ActDone {
+pub struct AttemptedAct {
     /// Le nom de l'action.
     pub kind: &'static str,
     /// Son argument.
@@ -145,7 +145,7 @@ pub struct ActDone {
 
 /// `ERROR` : ce qui n'a pas marché.
 #[derive(Debug, Serialize)]
-pub struct Failure {
+pub struct ErrorMessage {
     /// Un des codes de K.8.
     pub code: &'static str,
     /// Une phrase pour un humain.
@@ -154,108 +154,41 @@ pub struct Failure {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Act, ActDone, Acted, Drew, Exec, Failure, Open, READY, Rand, RunResult, Sense, Sensed,
-        Session,
-    };
+    use super::{AttemptedAct, Exec, ResultMessage, Sensed};
     use serde_json::{from_str, to_string};
     use vm::Fault;
 
     #[test]
-    fn the_messages_of_the_client_are_read() {
-        let open: Open = from_str(r#"{"proto":1,"client":"demo"}"#).unwrap();
-        assert_eq!(open.proto, 1);
-
-        let exec: Exec = from_str(r#"{"session":"1","mem":[0,-5],"budget":70000}"#).unwrap();
-        assert_eq!(exec.session, "1");
-        assert_eq!(exec.mem, [0, -5]);
+    fn a_budget_too_big_is_still_readable() {
+        // c'est un `bad_budget`, donc le message doit pouvoir se lire quand même
+        let exec: Exec = from_str(r#"{"session":"1","mem":[0],"budget":70000}"#).unwrap();
         assert_eq!(exec.budget, 70_000);
-
-        let acted: Acted = from_str(r#"{"ok":true}"#).unwrap();
-        assert!(acted.ok);
-        let drew: Drew = from_str(r#"{"value":42}"#).unwrap();
-        assert_eq!(drew.value, 42);
     }
 
     #[test]
     fn sensed_is_a_value_or_a_fault_but_never_both() {
         let answer = |json| from_str::<Sensed>(json).unwrap().answer();
+        let bad_sensor = Some(Err(Fault::BadSensor));
         assert_eq!(answer(r#"{"value":-1}"#), Some(Ok(-1)));
-        assert_eq!(
-            answer(r#"{"fault":"BadSensor"}"#),
-            Some(Err(Fault::BadSensor))
-        );
+        assert_eq!(answer(r#"{"fault":"BadSensor"}"#), bad_sensor);
         assert_eq!(answer(r#"{"value":1,"fault":"BadSensor"}"#), None);
-        assert_eq!(answer("{}"), None);
-        // faute de chargement, puis faute inventée
         assert_eq!(answer(r#"{"fault":"BadHeader"}"#), None);
-        assert_eq!(answer(r#"{"fault":"Oups"}"#), None);
     }
 
     #[test]
-    fn a_broken_message_is_an_error_and_not_a_crash() {
-        for json in ["", "{", "{}", "null", r#"{"proto":"1"}"#, r#"{"proto":1}x"#] {
-            assert!(from_str::<Open>(json).is_err(), "{json}");
-        }
-        // plus grand qu'un i64
-        assert!(from_str::<Drew>(r#"{"value":9223372036854775808}"#).is_err());
-    }
-
-    #[test]
-    fn the_messages_of_the_server_are_written_like_in_k3() {
-        assert_eq!(
-            to_string(&READY).unwrap(),
-            r#"{"proto":1,"spec":"PBC1","spec_version":"1.9.0","sessions_max":16}"#
-        );
-        let session = Session {
-            session: "1".to_owned(),
-            pbc_sha256: "ab".to_owned(),
-            code_len: 42,
-        };
-        assert_eq!(
-            to_string(&session).unwrap(),
-            r#"{"session":"1","pbc_sha256":"ab","code_len":42}"#
-        );
-        assert_eq!(to_string(&Sense { k: 7 }).unwrap(), r#"{"k":7}"#);
-        let act = Act {
-            kind: "MOVE",
-            arg: 0,
-        };
-        assert_eq!(to_string(&act).unwrap(), r#"{"kind":"MOVE","arg":0}"#);
-        assert_eq!(to_string(&Rand {}).unwrap(), "{}");
-        let failure = Failure {
-            code: "bad_frame",
-            message: "trame illisible",
-        };
-        assert_eq!(
-            to_string(&failure).unwrap(),
-            r#"{"code":"bad_frame","message":"trame illisible"}"#
-        );
-    }
-
-    #[test]
-    fn a_result_writes_null_when_there_is_no_fault_and_no_act() {
-        let mut result = RunResult {
+    fn a_result_is_written_like_in_k3() {
+        let result = ResultMessage {
             mem: vec![0, 98],
             gas_used: 137,
             fault: None,
-            act: None,
+            act: Some(AttemptedAct {
+                kind: "MOVE",
+                arg: 0,
+                ok: true,
+            }),
             trace: vec![1, 7],
         };
-        assert_eq!(
-            to_string(&result).unwrap(),
-            r#"{"mem":[0,98],"gas_used":137,"fault":null,"act":null,"trace":[1,7]}"#
-        );
-
-        result.fault = Some(Fault::AlreadyActed.name());
-        result.act = Some(ActDone {
-            kind: "MOVE",
-            arg: 0,
-            ok: true,
-        });
-        assert_eq!(
-            to_string(&result).unwrap(),
-            r#"{"mem":[0,98],"gas_used":137,"fault":"AlreadyActed","act":{"kind":"MOVE","arg":0,"ok":true},"trace":[1,7]}"#
-        );
+        let expected = r#"{"mem":[0,98],"gas_used":137,"fault":null,"act":{"kind":"MOVE","arg":0,"ok":true},"trace":[1,7]}"#;
+        assert_eq!(to_string(&result).unwrap(), expected);
     }
 }

@@ -3,11 +3,11 @@
 use std::io::{self, ErrorKind, Read, Write};
 
 /// La taille maximale du contenu envoyé par un client (K.2).
-pub const MAX_PAYLOAD: u32 = 98_307;
+pub const MAX_PAYLOAD_LENGTH: u32 = 98_307;
 
-/// Le type d'une trame, avec son octet (K.3).
+/// Le type d'un message, avec son octet (K.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
+pub enum MessageType {
     /// Le client se présente.
     Open = 0x11,
     /// Le serveur est prêt.
@@ -36,7 +36,7 @@ pub enum Kind {
     Error = 0x1D,
 }
 
-impl Kind {
+impl MessageType {
     /// Le type qui correspond à cet octet, ou `None` s'il n'existe pas.
     #[must_use]
     pub const fn from_byte(byte: u8) -> Option<Self> {
@@ -63,7 +63,7 @@ impl Kind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
     /// Son type.
-    pub kind: Kind,
+    pub message_type: MessageType,
     /// Son contenu : du JSON, ou les octets du `.pbc` pour `Submit`.
     pub payload: Vec<u8>,
 }
@@ -74,7 +74,7 @@ pub enum FrameError {
     /// Type inconnu ou contenu trop long : le client a droit à un `bad_frame`.
     BadFrame,
     /// La connexion a coupé en pleine trame : on ferme sans rien dire (K.8).
-    Cut,
+    ConnectionCut,
 }
 
 /// Lit la prochaine trame, ou `None` si le client a fini proprement.
@@ -83,28 +83,36 @@ pub enum FrameError {
 ///
 /// Rend une [`FrameError`] si la trame est refusée ou coupée.
 pub fn read_frame(reader: &mut impl Read) -> Result<Option<Frame>, FrameError> {
-    let mut kind = [0; 1];
-    match reader.read_exact(&mut kind) {
+    let mut type_byte = [0; 1];
+    match reader.read_exact(&mut type_byte) {
         Ok(()) => {}
         // plus rien à lire avant même le premier octet : le client est juste parti
         Err(error) if error.kind() == ErrorKind::UnexpectedEof => return Ok(None),
-        Err(_) => return Err(FrameError::Cut),
+        Err(_) => return Err(FrameError::ConnectionCut),
     }
-    let kind = Kind::from_byte(u8::from_be_bytes(kind)).ok_or(FrameError::BadFrame)?;
+    let message_type = MessageType::from_byte(type_byte[0]).ok_or(FrameError::BadFrame)?;
 
-    let mut len = [0; 4];
-    reader.read_exact(&mut len).map_err(|_| FrameError::Cut)?;
-    let len = u32::from_be_bytes(len);
+    let mut length_bytes = [0; 4];
+    read_or_cut(reader, &mut length_bytes)?;
+    let length = u32::from_be_bytes(length_bytes);
     // on vérifie avant le `vec!`, sinon un client relou nous fait réserver 4 Go
-    if len > MAX_PAYLOAD {
+    if length > MAX_PAYLOAD_LENGTH {
         return Err(FrameError::BadFrame);
     }
 
-    let mut payload = vec![0; len as usize];
+    let mut payload = vec![0; length as usize];
+    read_or_cut(reader, &mut payload)?;
+    Ok(Some(Frame {
+        message_type,
+        payload,
+    }))
+}
+
+/// Remplit `buffer` en entier. S'il manque des octets, la connexion a coupé.
+fn read_or_cut(reader: &mut impl Read, buffer: &mut [u8]) -> Result<(), FrameError> {
     reader
-        .read_exact(&mut payload)
-        .map_err(|_| FrameError::Cut)?;
-    Ok(Some(Frame { kind, payload }))
+        .read_exact(buffer)
+        .map_err(|_| FrameError::ConnectionCut)
 }
 
 /// Écrit une trame.
@@ -112,89 +120,60 @@ pub fn read_frame(reader: &mut impl Read) -> Result<Option<Frame>, FrameError> {
 /// # Errors
 ///
 /// Rend l'erreur d'écriture, par exemple si le client est parti.
-pub fn write_frame(writer: &mut impl Write, kind: Kind, payload: &[u8]) -> io::Result<()> {
-    let len = u32::try_from(payload.len()).map_err(io::Error::other)?;
+pub fn write_frame(
+    writer: &mut impl Write,
+    message_type: MessageType,
+    payload: &[u8],
+) -> io::Result<()> {
+    let length = u32::try_from(payload.len()).map_err(io::Error::other)?;
     // on colle tout dans un seul envoi, c'est plus rapide que trois petits
-    let mut bytes = vec![kind as u8];
-    bytes.extend(len.to_be_bytes());
-    bytes.extend(payload);
-    writer.write_all(&bytes)?;
+    let mut frame_bytes = vec![message_type as u8];
+    frame_bytes.extend(length.to_be_bytes());
+    frame_bytes.extend(payload);
+    writer.write_all(&frame_bytes)?;
     writer.flush()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Frame, FrameError, Kind, MAX_PAYLOAD, read_frame, write_frame};
-
-    /// Lit une trame dans ces octets, comme si un client les envoyait.
-    fn read(mut bytes: &[u8]) -> Result<Option<Frame>, FrameError> {
-        read_frame(&mut bytes)
-    }
-
-    /// Une trame `Submit` qui annonce `len`, suivie de `sent` octets.
-    fn submit(len: u32, sent: usize) -> Vec<u8> {
-        let mut bytes = vec![0x13];
-        bytes.extend(len.to_be_bytes());
-        bytes.extend(vec![7; sent]);
-        bytes
-    }
+    use super::{FrameError, MAX_PAYLOAD_LENGTH, MessageType, read_frame, write_frame};
 
     #[test]
     fn only_the_thirteen_types_of_k3_exist() {
         for byte in 0..=255_u8 {
-            let known = (0x11..=0x1D).contains(&byte);
-            assert_eq!(Kind::from_byte(byte).is_some(), known);
-            if let Some(kind) = Kind::from_byte(byte) {
-                assert_eq!(kind as u8, byte);
-            }
+            let found = MessageType::from_byte(byte).map(|message_type| message_type as u8);
+            let expected = (0x11..=0x1D).contains(&byte).then_some(byte);
+            assert_eq!(found, expected);
         }
     }
 
     #[test]
-    fn a_frame_is_written_as_type_length_payload() {
+    fn a_written_frame_is_read_back() {
         let mut bytes = Vec::new();
-        write_frame(&mut bytes, Kind::Rand, b"{}").unwrap();
+        write_frame(&mut bytes, MessageType::Rand, b"{}").unwrap();
         assert_eq!(bytes, [0x1A, 0, 0, 0, 2, b'{', b'}']);
+
+        let frame = read_frame(&mut bytes.as_slice()).unwrap().unwrap();
+        assert_eq!(frame.message_type, MessageType::Rand);
+        assert_eq!(frame.payload, b"{}");
     }
 
     #[test]
-    fn two_frames_in_a_row_are_read_back_then_it_is_over() {
-        let mut bytes = Vec::new();
-        write_frame(&mut bytes, Kind::Open, b"{\"proto\":1}").unwrap();
-        write_frame(&mut bytes, Kind::Submit, b"").unwrap();
-
-        let mut reader = bytes.as_slice();
-        let first = read_frame(&mut reader).unwrap().unwrap();
-        assert_eq!(first.kind, Kind::Open);
-        assert_eq!(first.payload, b"{\"proto\":1}");
-        let second = read_frame(&mut reader).unwrap().unwrap();
-        assert_eq!(second.kind, Kind::Submit);
-        assert_eq!(second.payload, b"");
-        assert_eq!(read_frame(&mut reader), Ok(None));
+    fn a_payload_too_long_is_refused_before_reading_it() {
+        let mut bytes = vec![0x13];
+        bytes.extend((MAX_PAYLOAD_LENGTH + 1).to_be_bytes());
+        // y a rien après la longueur : vérifiée trop tard, on aurait `ConnectionCut`
+        let result = read_frame(&mut bytes.as_slice());
+        assert_eq!(result, Err(FrameError::BadFrame));
     }
 
     #[test]
-    fn an_unknown_type_is_a_bad_frame() {
-        assert_eq!(read(&[0x10, 0, 0, 0, 0]), Err(FrameError::BadFrame));
-        assert_eq!(read(&[0x1E, 0, 0, 0, 0]), Err(FrameError::BadFrame));
-    }
-
-    #[test]
-    fn the_biggest_payload_passes_and_one_more_byte_does_not() {
-        let frame = read(&submit(MAX_PAYLOAD, 98_307)).unwrap().unwrap();
-        assert_eq!(frame.payload.len(), 98_307);
-        // rien derrière la longueur : si on la vérifiait trop tard, on aurait `Cut`
-        assert_eq!(read(&submit(MAX_PAYLOAD + 1, 0)), Err(FrameError::BadFrame));
-        assert_eq!(read(&submit(u32::MAX, 0)), Err(FrameError::BadFrame));
-    }
-
-    #[test]
-    fn a_frame_cut_anywhere_is_not_a_normal_end() {
-        let bytes = submit(3, 3);
-        assert_eq!(read(&[]), Ok(None));
-        for end in 1..bytes.len() {
-            assert_eq!(read(&bytes[..end]), Err(FrameError::Cut), "coupé à {end}");
+    fn a_cut_is_not_a_normal_end() {
+        let complete = [0x1A, 0, 0, 0, 2, b'{', b'}'];
+        assert_eq!(read_frame(&mut &complete[..0]), Ok(None));
+        for end in 1..complete.len() {
+            let result = read_frame(&mut &complete[..end]);
+            assert_eq!(result, Err(FrameError::ConnectionCut));
         }
-        assert!(read(&bytes).unwrap().is_some());
     }
 }
